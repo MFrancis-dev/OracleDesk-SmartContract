@@ -181,6 +181,48 @@
         ]
       }
     },
+    "agent_buy_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Categorical counterpart of `agent_buy`: buys `outcome_index` shares of a categorical market using treasury capital. Shares the per-trade and per-market caps with the binary path, and needs the same nested transfer pre-authorization (see `do_agent_buy`).",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "agent",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome_index",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "collateral_in",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "min_shares_out",
+            "type_": "i128"
+          }
+        ],
+        "name": "agent_buy_cat",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
     "agent_buy_traced": {
       "kind": "function_v0",
       "spec": {
@@ -1107,7 +1149,7 @@
     "claim_withdraw": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Permissionless wrapper around the queue drain (`drain_queue`): pays queued tickets from idle collateral, pro rata across the `QUEUE_WINDOW` head window, reading at most `MAX_QUEUE_STEPS` ids. The money always goes to each ticket's owner. `ticket_id` must name a live ticket (`TicketNotFound`); returns the total paid across all tickets, or `NothingToPay` when the drain made no progress. A call that only moved the head past a run of holes pays nothing but returns `Ok(0)`: failing would revert the head move and let a long run of cancelled tickets stall `claim_withdraw` forever.",
+        "doc": "Pays the ticket at the head of the queue as far as idle collateral allows. Permissionless: the money always goes to the ticket's owner. Only the head ticket can be paid (`NothingToPay` for later ones). Permissionless wrapper around the queue drain (`drain_queue`): pays queued tickets from idle collateral, pro rata across the `QUEUE_WINDOW` head window, reading at most `MAX_QUEUE_STEPS` ids. The money always goes to each ticket's owner. `ticket_id` must name a live ticket (`TicketNotFound`); returns the total paid across all tickets, or `NothingToPay` when the drain made no progress. A call that only moved the head past a run of holes pays nothing but returns `Ok(0)`: failing would revert the head move and let a long run of cancelled tickets stall `claim_withdraw` forever.",
         "inputs": [
           {
             "doc": "",
@@ -1121,6 +1163,22 @@
             "result": {
               "error_type": "error",
               "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
+    "close_epoch": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Closes the current epoch at the permissionless boundary and opens the next epoch. The NAV is snapshotted once and reused for every request in the epoch.",
+        "inputs": [],
+        "name": "close_epoch",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u64"
             }
           }
         ]
@@ -1375,6 +1433,31 @@
             "result": {
               "error_type": "error",
               "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
+    "epoch": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "id",
+            "type_": "u64"
+          }
+        ],
+        "name": "epoch",
+        "outputs": [
+          {
+            "option": {
+              "value_type": {
+                "udt": {
+                  "name": "Epoch"
+                }
+              }
             }
           }
         ]
@@ -2121,6 +2204,31 @@
         ]
       }
     },
+    "pending_deposit": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "owner",
+            "type_": "address"
+          }
+        ],
+        "name": "pending_deposit",
+        "outputs": [
+          {
+            "option": {
+              "value_type": {
+                "udt": {
+                  "name": "PendingDeposit"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
     "pending_max_mark_age": {
       "kind": "function_v0",
       "spec": {
@@ -2152,6 +2260,31 @@
               "value_type": {
                 "udt": {
                   "name": "PendingPricePolicy"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "pending_redeem": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "owner",
+            "type_": "address"
+          }
+        ],
+        "name": "pending_redeem",
+        "outputs": [
+          {
+            "option": {
+              "value_type": {
+                "udt": {
+                  "name": "PendingRedeem"
                 }
               }
             }
@@ -2912,6 +3045,28 @@
         ]
       }
     },
+    "settle_deposit": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "owner",
+            "type_": "address"
+          }
+        ],
+        "name": "settle_deposit",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
     "settle_market": {
       "kind": "function_v0",
       "spec": {
@@ -2974,6 +3129,28 @@
                   "name": "SettlementReport"
                 }
               }
+            }
+          }
+        ]
+      }
+    },
+    "settle_redeem": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "owner",
+            "type_": "address"
+          }
+        ],
+        "name": "settle_redeem",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "i128"
             }
           }
         ]
@@ -3335,6 +3512,40 @@
         "name": "CapitalBreakdown"
       }
     },
+    "CatSignerConfig": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "dispute_window",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome_count",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "signers",
+            "type_": {
+              "vec": {
+                "element_type": "address"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "threshold",
+            "type_": "u32"
+          }
+        ],
+        "lib": "",
+        "name": "CatSignerConfig"
+      }
+    },
     "Category": {
       "kind": "udt_union_v0",
       "spec": {
@@ -3572,6 +3783,41 @@
         ],
         "lib": "",
         "name": "DrawdownStatus"
+      }
+    },
+    "Epoch": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "closed",
+            "type_": "bool"
+          },
+          {
+            "doc": "",
+            "name": "id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "nav",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "starts_at",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "supply",
+            "type_": "i128"
+          }
+        ],
+        "lib": "",
+        "name": "Epoch"
       }
     },
     "Escalation": {
@@ -4158,6 +4404,31 @@
         "name": "PendingConfig"
       }
     },
+    "PendingDeposit": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "amount",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "epoch",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "owner",
+            "type_": "address"
+          }
+        ],
+        "lib": "",
+        "name": "PendingDeposit"
+      }
+    },
     "PendingMarkAge": {
       "kind": "udt_struct_v0",
       "spec": {
@@ -4205,6 +4476,31 @@
         ],
         "lib": "",
         "name": "PendingPricePolicy"
+      }
+    },
+    "PendingRedeem": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "epoch",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "owner",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "shares",
+            "type_": "i128"
+          }
+        ],
+        "lib": "",
+        "name": "PendingRedeem"
       }
     },
     "PriceConfig": {
@@ -4400,6 +4696,19 @@
           {
             "tuple_v0": {
               "doc": "",
+              "name": "CategoricalSigners",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "CatSignerConfig"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
               "name": "Committee",
               "type_": [
                 {
@@ -4444,6 +4753,19 @@
                 {
                   "udt": {
                     "name": "PriceConfig"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Scalar",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "ScalarPriceConfig"
                   }
                 }
               ]
@@ -4579,6 +4901,45 @@
         ],
         "lib": "",
         "name": "RiskConfig"
+      }
+    },
+    "ScalarPriceConfig": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "asset",
+            "type_": {
+              "udt": {
+                "name": "OracleAsset"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "lower",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "max_staleness",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "reflector",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "upper",
+            "type_": "i128"
+          }
+        ],
+        "lib": "",
+        "name": "ScalarPriceConfig"
       }
     },
     "SettlementReport": {
@@ -4887,7 +5248,7 @@
       "spec": {
         "cases": [
           {
-            "doc": "`retire_core` before `init_core_accounting` has run.",
+            "doc": "",
             "name": "AccountingNotInitialized",
             "value": 80
           },
@@ -4902,12 +5263,17 @@
             "value": 86
           },
           {
+            "doc": "",
+            "name": "BelowExitFloor",
+            "value": 96
+          },
+          {
             "doc": "Close-date bucket exposure would exceed its cap (#49).",
             "name": "BucketCapExceeded",
             "value": 60
           },
           {
-            "doc": "`cancel_withdraw` before `created_at + MIN_CANCEL_DELAY`.",
+            "doc": "",
             "name": "CancelTooEarly",
             "value": 78
           },
@@ -4937,22 +5303,27 @@
             "value": 51
           },
           {
-            "doc": "The current market-core cannot be retired.",
+            "doc": "",
+            "name": "CollateralNotAllowed",
+            "value": 98
+          },
+          {
+            "doc": "",
             "name": "CoreIsCurrent",
             "value": 82
           },
           {
-            "doc": "`retire_core` while the core still has index entries or open exposure.",
+            "doc": "",
             "name": "CoreNotDrained",
             "value": 81
           },
           {
-            "doc": "`sweep_retired` on a core that is not retired.",
+            "doc": "",
             "name": "CoreNotRetired",
             "value": 88
           },
           {
-            "doc": "The core was retired; it can never be current or legacy again.",
+            "doc": "",
             "name": "CoreRetired",
             "value": 79
           },
@@ -4975,6 +5346,26 @@
             "doc": "",
             "name": "DrawdownTripped",
             "value": 46
+          },
+          {
+            "doc": "The treasury is in `Mode::Emergency`: only settlement, claiming existing withdrawal tickets and `emergency_withdraw` are open (#272).",
+            "name": "EmergencyMode",
+            "value": 99
+          },
+          {
+            "doc": "",
+            "name": "EpochNotClosed",
+            "value": 106
+          },
+          {
+            "doc": "",
+            "name": "EpochNotReady",
+            "value": 105
+          },
+          {
+            "doc": "",
+            "name": "HoldingPeriod",
+            "value": 104
           },
           {
             "doc": "",
@@ -5005,6 +5396,11 @@
             "doc": "",
             "name": "InvalidDrawdownConfig",
             "value": 47
+          },
+          {
+            "doc": "",
+            "name": "InvalidExitFloor",
+            "value": 97
           },
           {
             "doc": "",
@@ -5097,6 +5493,11 @@
             "value": 39
           },
           {
+            "doc": "The market is `Disputed`: finalization is frozen (#273).",
+            "name": "MarketDisputed",
+            "value": 103
+          },
+          {
             "doc": "",
             "name": "MarketNotFinal",
             "value": 44
@@ -5133,6 +5534,11 @@
           },
           {
             "doc": "",
+            "name": "NoPendingOp",
+            "value": 95
+          },
+          {
+            "doc": "",
             "name": "NoSuccessor",
             "value": 11
           },
@@ -5152,9 +5558,29 @@
             "value": 28
           },
           {
+            "doc": "`resume_agents`: the realized window PnL has not recovered above `-max_drawdown` (reset the window or wait for old losses to expire) (#272).",
+            "name": "NotRecovered",
+            "value": 100
+          },
+          {
             "doc": "",
             "name": "NothingToPay",
             "value": 23
+          },
+          {
+            "doc": "",
+            "name": "OpExpired",
+            "value": 94
+          },
+          {
+            "doc": "",
+            "name": "OpNotReady",
+            "value": 93
+          },
+          {
+            "doc": "Past `close_time + RESOLUTION_GRACE_SECS`: the market can already be voided (#273).",
+            "name": "PastResolutionDeadline",
+            "value": 90
           },
           {
             "doc": "",
@@ -5182,9 +5608,19 @@
             "value": 24
           },
           {
+            "doc": "A signer proposal is pending and the policy blocks buys then (#273).",
+            "name": "ProposalOpen",
+            "value": 89
+          },
+          {
             "doc": "",
             "name": "ProposalPending",
             "value": 14
+          },
+          {
+            "doc": "A call to the resolver failed (#273).",
+            "name": "ResolverCallFailed",
+            "value": 92
           },
           {
             "doc": "",
@@ -5197,12 +5633,22 @@
             "value": 27
           },
           {
+            "doc": "The market's spec kind is not in `allowed_specs` (#273).",
+            "name": "SpecKindNotAllowed",
+            "value": 102
+          },
+          {
+            "doc": "The market's resolution spec was never revealed to its resolver, or a resolver accepted `register_spec_v2` and stored nothing (#273).",
+            "name": "SpecNotRevealed",
+            "value": 101
+          },
+          {
             "doc": "",
             "name": "StaleMarks",
             "value": 75
           },
           {
-            "doc": "The ticket predates #277 (no `TicketMeta`) and cannot be cancelled; it still drains and can be transferred.",
+            "doc": "",
             "name": "TicketNotCancellable",
             "value": 77
           },
@@ -5217,7 +5663,12 @@
             "value": 15
           },
           {
-            "doc": "`KnownCores` is full; retire a drained legacy core first.",
+            "doc": "Closer to `close_time` than `min_secs_to_close` (#273).",
+            "name": "TooCloseToClose",
+            "value": 91
+          },
+          {
+            "doc": "",
             "name": "TooManyCores",
             "value": 87
           },

@@ -58,6 +58,28 @@
         ]
       }
     },
+    "accept_market_resolver": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "accept_market_resolver",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
     "accept_resolver": {
       "kind": "function_v0",
       "spec": {
@@ -106,6 +128,50 @@
         ]
       }
     },
+    "breaker_check": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Structured preview of whether a `Buy`/`Sell` would be rejected by the market's breakers right now, for either side (issue #373). Read-only: never writes band state (same discipline as the old `would_trip`), so a dry run does not itself set the `LedgerOpen` reference a subsequent real trade would use.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome",
+            "type_": {
+              "udt": {
+                "name": "Outcome"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "side",
+            "type_": {
+              "udt": {
+                "name": "TradeSide"
+              }
+            }
+          }
+        ],
+        "name": "breaker_check",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "udt": {
+                  "name": "BreakerVerdict"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
     "breaker_config": {
       "kind": "function_v0",
       "spec": {
@@ -127,6 +193,36 @@
                   "value_type": {
                     "udt": {
                       "name": "BreakerConfig"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "breaker_config_v2": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "The market's effective V2 breaker config (issue #373): its own `BreakerV2` if snapshotted, else the legacy `BreakerConfig` synthesised with `anchor = LedgerOpen`, else `None`.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "breaker_config_v2",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "option": {
+                  "value_type": {
+                    "udt": {
+                      "name": "BreakerConfigV2"
                     }
                   }
                 }
@@ -212,6 +308,48 @@
         ]
       }
     },
+    "buy_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "trader",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome_index",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "collateral_in",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "min_shares_out",
+            "type_": "i128"
+          }
+        ],
+        "name": "buy_cat",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
     "buy_v2": {
       "kind": "function_v0",
       "spec": {
@@ -284,10 +422,32 @@
         ]
       }
     },
+    "cancel_market_resolver": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "cancel_market_resolver",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
     "claim_lp_fees": {
       "kind": "function_v0",
       "spec": {
-        "doc": "The creator (the LP) claims their share of accrued trade fees at any time, including before finality. Returns the amount claimed (0 when nothing is pending, mirroring `sweep_fees`).",
+        "doc": "The creator (the LP) claims their share of accrued trade fees at any time, including before finality. Returns the amount claimed (0 when",
         "inputs": [
           {
             "doc": "",
@@ -328,6 +488,28 @@
         ]
       }
     },
+    "claim_pool_remainder_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "claim_pool_remainder_cat",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
     "claim_pool_remainders": {
       "kind": "function_v0",
       "spec": {
@@ -358,6 +540,79 @@
                   "name": "BatchResult"
                 }
               }
+            }
+          }
+        ]
+      }
+    },
+    "create_categorical_market": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "creator",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "question_hash",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "resolution_hash",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "meta_uri",
+            "type_": "string"
+          },
+          {
+            "doc": "",
+            "name": "category",
+            "type_": {
+              "udt": {
+                "name": "Category"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "close_time",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "seed_amount",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "probs_bps",
+            "type_": {
+              "vec": {
+                "element_type": "u32"
+              }
+            }
+          }
+        ],
+        "name": "create_categorical_market",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u64"
             }
           }
         ]
@@ -432,10 +687,250 @@
         ]
       }
     },
+    "create_market_with_fees": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "creator",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "question_hash",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "resolution_hash",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "meta_uri",
+            "type_": "string"
+          },
+          {
+            "doc": "",
+            "name": "category",
+            "type_": {
+              "udt": {
+                "name": "Category"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "close_time",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "seed_amount",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "initial_yes_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "schedule",
+            "type_": {
+              "udt": {
+                "name": "FeeSchedule"
+              }
+            }
+          }
+        ],
+        "name": "create_market_with_fees",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u64"
+            }
+          }
+        ]
+      }
+    },
+    "create_scalar_market": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "creator",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "question_hash",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "resolution_hash",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "meta_uri",
+            "type_": "string"
+          },
+          {
+            "doc": "",
+            "name": "category",
+            "type_": {
+              "udt": {
+                "name": "Category"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "close_time",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "seed_amount",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "initial_yes_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "lower",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "upper",
+            "type_": "i128"
+          }
+        ],
+        "name": "create_scalar_market",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u64"
+            }
+          }
+        ]
+      }
+    },
+    "current_fee_bps": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "current_fee_bps",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u32"
+            }
+          }
+        ]
+      }
+    },
+    "extend_market_ttl": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Permissionless maintenance call (issue #371): extends `market_id`'s own entries (`Market`, `SettleState`) and each listed holder's `Position` (if one exists) toward the market's lifecycle TTL target — the redemption deadline once final, see `ttl::TtlClass`. Loading each entry already bumps it (every `load_*` in this contract does), so this call's only distinct job is to do that for holders who are not otherwise touching the market right now. No auth is required: extending TTL only costs the caller rent, and no collateral moves. `holders` may be empty (it still extends the market's own entries). Rejects more than `MAX_TTL_BATCH` holders; a holder with no `Position` entry costs only the existence check. Returns how many entries were extended.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "holders",
+            "type_": {
+              "vec": {
+                "element_type": "address"
+              }
+            }
+          }
+        ],
+        "name": "extend_market_ttl",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u32"
+            }
+          }
+        ]
+      }
+    },
+    "fee_schedule": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "fee_schedule",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "option": {
+                  "value_type": {
+                    "udt": {
+                      "name": "FeeSchedule"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
     "finalize_market": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Permissionless close-out of a final market after its redemption deadline. Sweeps the market's entire remaining balance — value reserved for shares never redeemed, an unclaimed LP remainder, per-holder rounding dust and accrued fees — to the treasury, and marks the market closed so nothing can ever pay out again. The deadline is `redeem_deadline(market_id)` = `finalized_at + horizon_secs`, the horizon being snapshotted at creation from the admin default. Anyone who redeems before the deadline is paid the exact `settle_value` they would have received without this call; only shares still unredeemed at the deadline are forfeit, and their value goes to the treasury rather than the LP so the LP cannot profit from suppressing redemptions. Returns the amount swept. The swept total is exactly the market's contract balance: sets plus fees minus everything already paid out.",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -449,6 +944,89 @@
             "result": {
               "error_type": "error",
               "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
+    "finalize_preview": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Computes what `finalize_market` would pay and to whom, without executing it (issue #372). Fails the same way `finalize_market` would for a market that is not yet eligible (`NotFinal`, legacy `NotSupported`), but does not check the redemption deadline — a caller can preview the eventual split before it opens.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "finalize_preview",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "udt": {
+                  "name": "FinalizePreview"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "get_cat_market": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "get_cat_market",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "udt": {
+                  "name": "CatMarket"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "get_cat_position": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "holder",
+            "type_": "address"
+          }
+        ],
+        "name": "get_cat_position",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "udt": {
+                  "name": "CatPosition"
+                }
+              }
             }
           }
         ]
@@ -583,6 +1161,90 @@
         ]
       }
     },
+    "get_prices_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "get_prices_cat",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "vec": {
+                  "element_type": "u32"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "get_scalar_meta": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "get_scalar_meta",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "udt": {
+                  "name": "ScalarMeta"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "grow_oracle": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Pre-initialises ring slots `[cardinality_next, new_next)` so later trades only overwrite them instead of paying a new-entry cost (issue #374). Permissionless otherwise: `payer` only signs for the rent its own slots cost (no tokens move). Growth applies at the next ring wrap, not immediately (see `OracleStateV2::cardinality`). Returns the market's `cardinality_next` after this call.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "payer",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "new_next",
+            "type_": "u32"
+          }
+        ],
+        "name": "grow_oracle",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u32"
+            }
+          }
+        ]
+      }
+    },
     "is_closed": {
       "kind": "function_v0",
       "spec": {
@@ -608,6 +1270,54 @@
         "name": "market_count",
         "outputs": [
           "u64"
+        ]
+      }
+    },
+    "market_kind": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "market_kind",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "udt": {
+                  "name": "MarketKind"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "market_resolver": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "market_resolver",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "address"
+            }
+          }
         ]
       }
     },
@@ -712,6 +1422,33 @@
         ]
       }
     },
+    "propose_market_resolver": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "new_resolver",
+            "type_": "address"
+          }
+        ],
+        "name": "propose_market_resolver",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
     "propose_resolver": {
       "kind": "function_v0",
       "spec": {
@@ -790,7 +1527,7 @@
     "quote_buy": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Shares a `buy` of `collateral_in` would return right now.",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -823,10 +1560,83 @@
         ]
       }
     },
+    "quote_buy_at": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome",
+            "type_": {
+              "udt": {
+                "name": "Outcome"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "collateral_in",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "at_timestamp",
+            "type_": "u64"
+          }
+        ],
+        "name": "quote_buy_at",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
+    "quote_buy_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome_index",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "collateral_in",
+            "type_": "i128"
+          }
+        ],
+        "name": "quote_buy_cat",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
     "quote_sell": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Shares a `sell` for exactly `collateral_out` would consume right now.",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -876,6 +1686,33 @@
           }
         ],
         "name": "redeem",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
+    "redeem_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "holder",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "redeem_cat",
         "outputs": [
           {
             "result": {
@@ -973,6 +1810,60 @@
         ]
       }
     },
+    "resolve_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome_index",
+            "type_": "u32"
+          }
+        ],
+        "name": "resolve_cat",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "resolve_scalar": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "payout_long_bps",
+            "type_": "u32"
+          }
+        ],
+        "name": "resolve_scalar",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
     "sell": {
       "kind": "function_v0",
       "spec": {
@@ -1009,6 +1900,48 @@
           }
         ],
         "name": "sell",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
+    "sell_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "trader",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome_index",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "collateral_out",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "max_shares_in",
+            "type_": "i128"
+          }
+        ],
+        "name": "sell_cat",
         "outputs": [
           {
             "result": {
@@ -1101,6 +2034,32 @@
         ]
       }
     },
+    "set_default_breaker_v2": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Sets the V2 breaker defaults copied into markets created after the call (issue #373): same bps validation as `set_default_breaker`, plus bounds on the anchor itself. A `Twap` window must be between 60 seconds and 24 hours (long enough to be a real average, short enough to stay responsive), and `min_twap_obs` must not exceed the ring's own capacity.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "breaker",
+            "type_": {
+              "udt": {
+                "name": "BreakerConfigV2"
+              }
+            }
+          }
+        ],
+        "name": "set_default_breaker_v2",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
     "set_default_fee_bps": {
       "kind": "function_v0",
       "spec": {
@@ -1113,6 +2072,80 @@
           }
         ],
         "name": "set_default_fee_bps",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "set_default_fee_schedule": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "schedule",
+            "type_": {
+              "udt": {
+                "name": "FeeSchedule"
+              }
+            }
+          }
+        ],
+        "name": "set_default_fee_schedule",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "set_default_lp_expiry": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Sets the LP-expiry policy snapshotted into markets created after the call (issue #372). Existing markets keep whichever policy they were created with (or the legacy fallback documented on `SweepTerms`, for markets created before this entry existed).",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "policy",
+            "type_": {
+              "udt": {
+                "name": "LpExpiryPolicy"
+              }
+            }
+          }
+        ],
+        "name": "set_default_lp_expiry",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "set_default_oracle_bucket": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Sets the `OracleStateV2::bucket_secs` snapshotted into markets created after the call (issue #374). Must be within [5, 3600] seconds: long enough that busy trading cannot cycle through the whole ring in minutes, short enough to stay a meaningful recent history.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "secs",
+            "type_": "u32"
+          }
+        ],
+        "name": "set_default_oracle_bucket",
         "outputs": [
           {
             "result": {
@@ -1215,6 +2248,28 @@
         ]
       }
     },
+    "snapshot_legacy_resolver": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "snapshot_legacy_resolver",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "address"
+            }
+          }
+        ]
+      }
+    },
     "sweep_fees": {
       "kind": "function_v0",
       "spec": {
@@ -1232,6 +2287,36 @@
             "result": {
               "error_type": "error",
               "ok_type": "i128"
+            }
+          }
+        ]
+      }
+    },
+    "sweep_terms": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "The market's snapshotted `finalize_market` destinations (issue #372). `None` for a market created before this entry existed — `finalize_preview`/`finalize_market` still work for it, through the legacy fallback documented on `SweepTerms`.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "sweep_terms",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": {
+                "option": {
+                  "value_type": {
+                    "udt": {
+                      "name": "SweepTerms"
+                    }
+                  }
+                }
+              }
             }
           }
         ]
@@ -1313,7 +2398,7 @@
     "twap": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Time-weighted average YES price in bps over the trailing `window_secs`, floored. Rejects a zero window (`InvalidAmount`). A window reaching before the oldest observation fails with `ObservationTooOld`; a window extending past `close_time` keeps averaging the final price, because the accumulator only moves when trades are possible.",
+        "doc": "Time-weighted average YES price in bps over the trailing `window_secs`, floored. Rejects a zero window (`InvalidAmount`). A window reaching before the oldest observation fails with `ObservationTooOld`. The accumulator is frozen at `close_time` (issue #374), so a window extending past it keeps averaging the final price instead of extrapolating indefinitely.",
         "inputs": [
           {
             "doc": "",
@@ -1337,10 +2422,42 @@
         ]
       }
     },
+    "twap_between": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "`twap`'s general form: the time-weighted average YES price in bps between `start` and `end` (each clamped to `close_time`), floored (issue #374). `twap(window)` is `twap_between(now - window, now)`.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "start",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "end",
+            "type_": "u64"
+          }
+        ],
+        "name": "twap_between",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u32"
+            }
+          }
+        ]
+      }
+    },
     "void_market": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Invalid or unresolvable market. Allowed any time before finality.",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -1362,7 +2479,7 @@
     "would_trip": {
       "kind": "function_v0",
       "spec": {
-        "doc": "True when a `buy` of `collateral_in` would be rejected by the market's breakers right now. Read-only: never writes band state, so on a fresh ledger the reference is taken as the current price — the same value a subsequent real trade would use.",
+        "doc": "True when a `buy` of `collateral_in` would be rejected by the market's breakers right now. Thin wrapper over `breaker_check`.",
         "inputs": [
           {
             "doc": "",
@@ -1394,9 +2511,92 @@
           }
         ]
       }
+    },
+    "would_trip_sell": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "`would_trip`'s counterpart for a `sell` of exactly `collateral_out`. Sellers — including the treasury's `agent_sell_v2` and the agents' exit and arbitrage paths — previously had no way to learn this ahead of time (issue #373).",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome",
+            "type_": {
+              "udt": {
+                "name": "Outcome"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "collateral_out",
+            "type_": "i128"
+          }
+        ],
+        "name": "would_trip_sell",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "bool"
+            }
+          }
+        ]
+      }
     }
   },
   "types": {
+    "AnchorSource": {
+      "kind": "udt_union_v0",
+      "spec": {
+        "cases": [
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "LedgerOpen"
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "Twap"
+            }
+          }
+        ],
+        "doc": "Which source actually produced a `BreakerVerdict`'s anchor.",
+        "lib": "",
+        "name": "AnchorSource"
+      }
+    },
+    "BandAnchor": {
+      "kind": "udt_union_v0",
+      "spec": {
+        "cases": [
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "LedgerOpen"
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "Window in seconds, fed to `twap`.",
+              "name": "Twap",
+              "type_": [
+                "u64"
+              ]
+            }
+          }
+        ],
+        "doc": "What the band's reference price tracks (issue #373). `LedgerOpen` is the original, single-ledger-only anchor (see `BreakerConfig`); `Twap(w)` anchors to the market's own `w`-second time-weighted average instead, so walking the price over many ledgers (each individually under `max_impact_bps`) is bounded by `band_bps` from the average rather than resetting every ledger.",
+        "lib": "",
+        "name": "BandAnchor"
+      }
+    },
     "BandState": {
       "kind": "udt_struct_v0",
       "spec": {
@@ -1498,7 +2698,7 @@
             }
           }
         ],
-        "doc": "Per-market result of a batch settlement. This union stands in for the `Option<SkipReason>` sketched in the issue: a `#[contracttype]` struct field of type `Option<CustomType>` does not compile under the `testutils` feature (on for every `cargo test` build). The derive emits an xdr conversion gated on `CustomType: Into<ScVal>`, but `#[contracttype]` enums only derive `TryFrom`, and the missing impls cannot be supplied from this crate: `From<Enum> for ScVal` collides with the derive's own `TryFrom` through core's blanket impl (E0119), and `TryFrom<&Option<Enum>> for ScVal` violates the orphan rule (E0117). The union carries the same information and surfaces as a discriminated union in the generated TS bindings.",
+        "doc": "",
         "lib": "",
         "name": "BatchStatus"
       }
@@ -1521,6 +2721,267 @@
         ],
         "lib": "",
         "name": "BreakerConfig"
+      }
+    },
+    "BreakerConfigV2": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "Per-market circuit breakers, snapshotted at creation from `DataKey::DefaultBreakerV2` (issue #373). Supersedes `BreakerConfig` for markets that have one; `breaker_config_v2` synthesises `anchor = LedgerOpen` for a market with only the legacy `BreakerConfig`.",
+        "fields": [
+          {
+            "doc": "",
+            "name": "anchor",
+            "type_": {
+              "udt": {
+                "name": "BandAnchor"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "band_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "max_impact_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "Under `Twap`, the minimum ring observation count before the TWAP anchor is trusted; below it, `LedgerOpen` is used instead (a fresh market's only \"observation\" is its seed price, which is not yet a time-weighted average of anything).",
+            "name": "min_twap_obs",
+            "type_": "u32"
+          }
+        ],
+        "lib": "",
+        "name": "BreakerConfigV2"
+      }
+    },
+    "BreakerVerdict": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "Structured reason a `breaker_check` would or would not trip, for any side (issue #373). Since a revert cannot itself emit an event, this is the observability path for *why*, not just whether.",
+        "fields": [
+          {
+            "doc": "",
+            "name": "anchor_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "anchor_source",
+            "type_": {
+              "udt": {
+                "name": "AnchorSource"
+              }
+            }
+          },
+          {
+            "doc": "`band_bps - |post_bps - anchor_bps|`; negative exactly when the band trips. (`max_impact_bps` has no separate headroom field: a single trade either does or does not clear it, and the band is the manipulation-resistant check this issue is about.)",
+            "name": "headroom_bps",
+            "type_": "i32"
+          },
+          {
+            "doc": "",
+            "name": "post_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "pre_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "The error the real call would fail with, when `trips`.",
+            "name": "reason",
+            "type_": {
+              "option": {
+                "value_type": "u32"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "trips",
+            "type_": "bool"
+          }
+        ],
+        "lib": "",
+        "name": "BreakerVerdict"
+      }
+    },
+    "CatMarket": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "category",
+            "type_": {
+              "udt": {
+                "name": "Category"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "close_time",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "creator",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "fee_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "fees_accrued",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "lp_claimed",
+            "type_": "bool"
+          },
+          {
+            "doc": "",
+            "name": "meta_uri",
+            "type_": "string"
+          },
+          {
+            "doc": "",
+            "name": "question_hash",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "reserves",
+            "type_": {
+              "vec": {
+                "element_type": "i128"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "resolution_hash",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "sets_minted",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "status",
+            "type_": {
+              "udt": {
+                "name": "CatStatus"
+              }
+            }
+          }
+        ],
+        "lib": "",
+        "name": "CatMarket"
+      }
+    },
+    "CatPosition": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "balances",
+            "type_": {
+              "vec": {
+                "element_type": "i128"
+              }
+            }
+          }
+        ],
+        "lib": "",
+        "name": "CatPosition"
+      }
+    },
+    "CatSignerConfig": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "dispute_window",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome_count",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "signers",
+            "type_": {
+              "vec": {
+                "element_type": "address"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "threshold",
+            "type_": "u32"
+          }
+        ],
+        "lib": "",
+        "name": "CatSignerConfig"
+      }
+    },
+    "CatStatus": {
+      "kind": "udt_union_v0",
+      "spec": {
+        "cases": [
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "Open"
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Resolved",
+              "type_": [
+                "u32"
+              ]
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "Void"
+            }
+          }
+        ],
+        "doc": "",
+        "lib": "",
+        "name": "CatStatus"
       }
     },
     "Category": {
@@ -1673,15 +3134,58 @@
             }
           },
           {
+            "tuple_v0": {
+              "doc": "`BreakerConfigV2` snapshotted at creation (issue #373), independent of the legacy `Breaker` entry. Absent means the market has no V2 config; `breaker_config_v2` then synthesises one with `anchor = LedgerOpen` from `Breaker`, if that exists.",
+              "name": "BreakerV2",
+              "type_": [
+                "u64"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "CatMarket",
+              "type_": [
+                "u64"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "CatPosition",
+              "type_": [
+                "u64",
+                "address"
+              ]
+            }
+          },
+          {
             "void_v0": {
               "doc": "",
               "name": "Collateral"
             }
           },
           {
+            "tuple_v0": {
+              "doc": "",
+              "name": "CollateralParams",
+              "type_": [
+                "address"
+              ]
+            }
+          },
+          {
             "void_v0": {
               "doc": "",
               "name": "DefaultBreaker"
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "`BreakerConfigV2` default (issue #373). Absent means no `BreakerV2` is snapshotted into new markets (they may still get the legacy `BreakerConfig` from `DefaultBreaker`).",
+              "name": "DefaultBreakerV2"
             }
           },
           {
@@ -1693,7 +3197,34 @@
           {
             "void_v0": {
               "doc": "",
+              "name": "DefaultFeeSchedule"
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "`LpExpiryPolicy` snapshotted into markets created after the call (issue #372). Absent means `PayLp` (see `set_default_lp_expiry`).",
+              "name": "DefaultLpExpiry"
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "Default `OracleStateV2::bucket_secs` snapshotted into markets created after the call (issue #374). Absent means `DEFAULT_BUCKET_SECS`.",
+              "name": "DefaultOracleBucket"
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "",
               "name": "DefaultRedeemHorizon"
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "FeeSchedule",
+              "type_": [
+                "u64"
+              ]
             }
           },
           {
@@ -1702,6 +3233,24 @@
               "name": "FeeTerms",
               "type_": [
                 "u64"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Kind",
+              "type_": [
+                "u64"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Locked",
+              "type_": [
+                "address"
               ]
             }
           },
@@ -1718,6 +3267,24 @@
             "tuple_v0": {
               "doc": "",
               "name": "Market",
+              "type_": [
+                "u64"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "MarketCollateral",
+              "type_": [
+                "u64"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "MarketResolver",
               "type_": [
                 "u64"
               ]
@@ -1741,8 +3308,17 @@
           },
           {
             "tuple_v0": {
-              "doc": "",
+              "doc": "Legacy TWAP accumulator (closed #11). Read only for migration; see `OracleV2`.",
               "name": "Oracle",
+              "type_": [
+                "u64"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "`OracleStateV2` (issue #374). `Obs(u64, u32)` slots are shared with the legacy `Oracle` entry they migrate from.",
+              "name": "OracleV2",
               "type_": [
                 "u64"
               ]
@@ -1758,6 +3334,15 @@
             "void_v0": {
               "doc": "",
               "name": "PendingAdmin"
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "PendingMarketResolver",
+              "type_": [
+                "u64"
+              ]
             }
           },
           {
@@ -1795,9 +3380,33 @@
             }
           },
           {
+            "void_v0": {
+              "doc": "",
+              "name": "ResolverSnapshotFrom"
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Scalar",
+              "type_": [
+                "u64"
+              ]
+            }
+          },
+          {
             "tuple_v0": {
               "doc": "",
               "name": "Settle",
+              "type_": [
+                "u64"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "`SweepTerms` snapshotted at creation (issue #372). Absent for markets created before it existed; `finalize_market` falls back to the legacy destinations documented on `SweepTerms`.",
+              "name": "SweepTerms",
               "type_": [
                 "u64"
               ]
@@ -1893,6 +3502,85 @@
         "name": "Escalation"
       }
     },
+    "FallbackAuthority": {
+      "kind": "udt_union_v0",
+      "spec": {
+        "cases": [
+          {
+            "tuple_v0": {
+              "doc": "A committee registered in the resolver's registry.",
+              "name": "Committee",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "CommitteeRef"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "A simple threshold of well-known signers.",
+              "name": "Signers",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "SignerConfig"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "An explicit set of pubkeys with per-key weights.",
+              "name": "WeightedKeys",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "WeightedKeyConfig"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "doc": "Richer fallback authority for `HybridV2`: any attested resolution mode that can produce a quorum, not just bare signers. Variants are intentionally additive and appended after `Signers` so that existing discriminant positions are stable (Soroban encodes as positional).",
+        "lib": "",
+        "name": "FallbackAuthority"
+      }
+    },
+    "FeeSchedule": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "base_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "max_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "ramp_secs",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "skew_mult_bps",
+            "type_": "u32"
+          }
+        ],
+        "lib": "",
+        "name": "FeeSchedule"
+      }
+    },
     "FeeTerms": {
       "kind": "udt_struct_v0",
       "spec": {
@@ -1911,6 +3599,51 @@
         ],
         "lib": "",
         "name": "FeeTerms"
+      }
+    },
+    "FinalizePreview": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "The computed destination of each part of a `finalize_market` sweep, without executing it (issue #372). `finalize_preview` returns this so a keeper or UI can show who gets what before calling.",
+        "fields": [
+          {
+            "doc": "",
+            "name": "lp_amount",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "lp_recipient",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "protocol_fees",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "protocol_recipient",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "residual",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "residual_recipient",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "swept",
+            "type_": "i128"
+          }
+        ],
+        "lib": "",
+        "name": "FinalizePreview"
       }
     },
     "HybridConfig": {
@@ -1946,6 +3679,134 @@
         "name": "HybridConfig"
       }
     },
+    "HybridConfigV2": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "Extended hybrid mode: price feed first, falling back to any attested authority after `fallback_after` seconds past `close_time`. A separate struct (not an in-place update to `HybridConfig`) because `HybridConfig` is consensus-critical — existing commitment hashes must continue to verify.",
+        "fields": [
+          {
+            "doc": "",
+            "name": "fallback",
+            "type_": {
+              "udt": {
+                "name": "FallbackAuthority"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "fallback_after",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "price",
+            "type_": {
+              "udt": {
+                "name": "PriceConfig"
+              }
+            }
+          }
+        ],
+        "lib": "",
+        "name": "HybridConfigV2"
+      }
+    },
+    "Leg": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "One leg of an atomic multi-leg trade bundle. Duplicate `(market_id, outcome, kind)` triples are rejected with `Error::DuplicateLeg` to prevent circumventing `max_market` caps and to keep the auth tree unambiguous.",
+        "fields": [
+          {
+            "doc": "Collateral in (BuyExactIn) or collateral out (SellExactOut).",
+            "name": "amount",
+            "type_": "i128"
+          },
+          {
+            "doc": "Min shares out (BuyExactIn) or max shares in (SellExactOut).",
+            "name": "bound",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "kind",
+            "type_": {
+              "udt": {
+                "name": "LegKind"
+              }
+            }
+          },
+          {
+            "doc": "Slippage ceiling; 0 means no limit.",
+            "name": "limit_price_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome",
+            "type_": {
+              "udt": {
+                "name": "Outcome"
+              }
+            }
+          }
+        ],
+        "lib": "",
+        "name": "Leg"
+      }
+    },
+    "LegKind": {
+      "kind": "udt_union_v0",
+      "spec": {
+        "cases": [
+          {
+            "void_v0": {
+              "doc": "Spend exactly `amount` collateral, receive at least `bound` shares.",
+              "name": "BuyExactIn"
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "Receive exactly `amount` collateral, spend at most `bound` shares.",
+              "name": "SellExactOut"
+            }
+          }
+        ],
+        "doc": "Direction of a single leg in an atomic multi-leg trade bundle.",
+        "lib": "",
+        "name": "LegKind"
+      }
+    },
+    "LegResult": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "Per-leg result returned by `execute_legs` / `agent_execute_legs`.",
+        "fields": [
+          {
+            "doc": "Net collateral flow for this leg (positive = received, negative = spent).",
+            "name": "collateral",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "shares",
+            "type_": "i128"
+          }
+        ],
+        "lib": "",
+        "name": "LegResult"
+      }
+    },
     "Lifecycle": {
       "kind": "udt_union_v0",
       "spec": {
@@ -1974,6 +3835,28 @@
         "name": "Lifecycle"
       }
     },
+    "LpExpiryPolicy": {
+      "kind": "udt_union_v0",
+      "spec": {
+        "cases": [
+          {
+            "void_v0": {
+              "doc": "Pay `Market::creator` at finalization time.",
+              "name": "PayLp"
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "Sweep to `SweepTerms::residual_recipient` instead.",
+              "name": "SweepToResidual"
+            }
+          }
+        ],
+        "doc": "What `finalize_market` does with the LP-owned parts of its sweep (the unclaimed pool remainder and unclaimed LP fees) once the deadline has passed without the LP claiming them (issue #372).",
+        "lib": "",
+        "name": "LpExpiryPolicy"
+      }
+    },
     "Market": {
       "kind": "udt_struct_v0",
       "spec": {
@@ -1999,7 +3882,7 @@
             "type_": "address"
           },
           {
-            "doc": "Snapshot of the fee at creation so later config changes never move it.",
+            "doc": "",
             "name": "fee_bps",
             "type_": "u32"
           },
@@ -2065,6 +3948,31 @@
         "name": "Market"
       }
     },
+    "MarketKind": {
+      "kind": "udt_union_v0",
+      "spec": {
+        "cases": [
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "Binary"
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Categorical",
+              "type_": [
+                "u32"
+              ]
+            }
+          }
+        ],
+        "doc": "",
+        "lib": "",
+        "name": "MarketKind"
+      }
+    },
     "MarketStatus": {
       "kind": "udt_union_v0",
       "spec": {
@@ -2085,6 +3993,15 @@
                     "name": "Outcome"
                   }
                 }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "ResolvedScalar",
+              "type_": [
+                "u32"
               ]
             }
           },
@@ -2140,7 +4057,7 @@
     "Observation": {
       "kind": "udt_struct_v0",
       "spec": {
-        "doc": "One point in the TWAP ring buffer. At most one per distinct timestamp.",
+        "doc": "One point in the TWAP ring buffer. At most one per distinct timestamp, except a placeholder pre-initialised by `grow_oracle` (`ts: 0`): it sits outside the active `[oldest, oldest + obs_count)` range until a real trade advances into it, so `observe_at`'s scan never reads it as if it were a genuine observation.",
         "fields": [
           {
             "doc": "`OracleState::price_cumulative` as of `ts`.",
@@ -2188,7 +4105,7 @@
     "OracleState": {
       "kind": "udt_struct_v0",
       "spec": {
-        "doc": "Per-market TWAP accumulator (issue #11). Lives in its own entry so the `Market` XDR stays unchanged. Semantics: at the start of every trade the price that held since the last trade is folded into `price_cumulative` over the elapsed interval; the post-trade price then becomes `last_price_bps` until the next trade. That is the Uniswap-v2 model, and it is what makes manipulation expensive — moving the average requires holding the price away from fair value across one or more ledger boundaries, not just within a single transaction. Overflow analysis: `last_price_bps <= 10_000` and each interval adds `price * dt` seconds. A 100-year market lifetime accumulates at most `10_000 * 3.2e9 ~ 3.2e13`; even a pathological `dt = u64::MAX` gives `1.8e19 * 1e4 = 1.8e23`. `i128::MAX` is ~1.7e38, so there is no feasible lifetime that overflows — and every step is `checked_*` anyway, so a violation rejects the transaction instead of corrupting the accumulator.",
+        "doc": "",
         "fields": [
           {
             "doc": "YES price in bps as of the most recent trade.",
@@ -2218,6 +4135,56 @@
         ],
         "lib": "",
         "name": "OracleState"
+      }
+    },
+    "OracleStateV2": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "Replaces `OracleState` (issue #374): at most one *new* observation slot per `bucket_secs`, so busy trading no longer erases history by cycling through all `ORACLE_RING = 16` slots in under two minutes. `Obs(u64, u32)` slots are reused; growing or shrinking `ORACLE_RING` only ever meant growing the *fixed* ring before, where V2's `cardinality` is a runtime, per-market, growable size up to `MAX_CARDINALITY`.",
+        "fields": [
+          {
+            "doc": "Seconds per bucket: at most one new slot is written per bucket per market. Snapshotted at creation from `DefaultOracleBucket`.",
+            "name": "bucket_secs",
+            "type_": "u32"
+          },
+          {
+            "doc": "Slots currently in rotation. Grows to `cardinality_next` only when `obs_index` wraps back to the start of the ring (Uniswap v3 semantics): growing mid-ring would break the sorted order `observe_at` relies on.",
+            "name": "cardinality",
+            "type_": "u32"
+          },
+          {
+            "doc": "Grown-to size requested via `grow_oracle`, applied at the next wrap.",
+            "name": "cardinality_next",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "last_price_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "last_ts",
+            "type_": "u64"
+          },
+          {
+            "doc": "Observations written so far, capped at `cardinality`.",
+            "name": "obs_count",
+            "type_": "u32"
+          },
+          {
+            "doc": "Ring slot of the newest observation, in `0..cardinality`.",
+            "name": "obs_index",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "price_cumulative",
+            "type_": "i128"
+          }
+        ],
+        "lib": "",
+        "name": "OracleStateV2"
       }
     },
     "Outcome": {
@@ -2260,6 +4227,31 @@
         ],
         "lib": "",
         "name": "PendingAdmin"
+      }
+    },
+    "PendingMarketResolver": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "eta",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "expires_at",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "new_resolver",
+            "type_": "address"
+          }
+        ],
+        "lib": "",
+        "name": "PendingMarketResolver"
       }
     },
     "Position": {
@@ -2386,6 +4378,19 @@
           {
             "tuple_v0": {
               "doc": "",
+              "name": "CategoricalSigners",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "CatSignerConfig"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
               "name": "Committee",
               "type_": [
                 {
@@ -2411,12 +4416,38 @@
           },
           {
             "tuple_v0": {
+              "doc": "Extended hybrid with richer fallback authority (issue #314). Appended last to preserve discriminant positions of existing variants.",
+              "name": "HybridV2",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "HybridConfigV2"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
               "doc": "",
               "name": "Price",
               "type_": [
                 {
                   "udt": {
                     "name": "PriceConfig"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Scalar",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "ScalarPriceConfig"
                   }
                 }
               ]
@@ -2514,6 +4545,122 @@
         "name": "ResolutionSpecV2"
       }
     },
+    "ResolutionSpecV3": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "V3 commitment envelope. Commitment domain: `sha256(\"oracledesk:resolution-spec-v3\" || XDR(ResolutionSpecV3))`. The domain prefix differs from V2 (`\"oracledesk:resolution-spec\"`) so a V3 preimage with `invalid_threshold = 0` cannot collide with the corresponding V2 hash. Fields `version`, `network_id`, `market_core`, `salt` and `rule` carry identical semantics to [`ResolutionSpecV2`]. The additions are the two Invalid-policy fields below.",
+        "fields": [
+          {
+            "doc": "Only meaningful when `invalid_threshold > 0`; must be `false` otherwise. When `false`, an Invalid quorum can never displace a pending Yes/No proposal. When `true`, at most one displacement is permitted per market (tracked by `DataKey::InvalidDisplaced`).",
+            "name": "invalid_allow_displacement",
+            "type_": "bool"
+          },
+          {
+            "doc": "Minimum Invalid-attestation count (address count, committee members, or weight threshold) for an Invalid quorum. `0` means no Invalid policy: legacy V2 semantics, where Invalid uses the Yes/No threshold and displacement is unrestricted. A real policy threshold is always at least 1, so `0` is an unambiguous sentinel. When non-zero it must be strictly greater than the Yes/No threshold of `rule` and at most the member count (enforced by `validate_invalid_policy`). Price / WeightedKeys rules reject a non-zero value (`InvalidConfig`).",
+            "name": "invalid_threshold",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "market_core",
+            "type_": "address"
+          },
+          {
+            "doc": "`sha256(network passphrase)`, i.e. `env.ledger().network_id()`.",
+            "name": "network_id",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "rule",
+            "type_": {
+              "udt": {
+                "name": "ResolutionSpec"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "salt",
+            "type_": {
+              "bytes_n": {
+                "n": 32
+              }
+            }
+          },
+          {
+            "doc": "Must be 3; `register_spec_v3` rejects any other value.",
+            "name": "version",
+            "type_": "u32"
+          }
+        ],
+        "lib": "",
+        "name": "ResolutionSpecV3"
+      }
+    },
+    "ScalarMeta": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "lower",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "upper",
+            "type_": "i128"
+          }
+        ],
+        "lib": "",
+        "name": "ScalarMeta"
+      }
+    },
+    "ScalarPriceConfig": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "asset",
+            "type_": {
+              "udt": {
+                "name": "OracleAsset"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "lower",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "max_staleness",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "reflector",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "upper",
+            "type_": "i128"
+          }
+        ],
+        "lib": "",
+        "name": "ScalarPriceConfig"
+      }
+    },
     "SettleState": {
       "kind": "udt_struct_v0",
       "spec": {
@@ -2545,7 +4692,7 @@
             "type_": "i128"
           },
           {
-            "doc": "Collateral already paid to holders and the LP (`redeem` + `claim_pool_remainder` payouts); tracks what has left the market.",
+            "doc": "Share/pool collateral already paid to holders and the LP (`redeem` payouts + the pool value of `claim_pool_remainder`); tracks what of `sets_minted` has left the market. LP fees paid alongside the pool remainder are **not** counted here: they never entered `sets_minted` (issue #276, see docs/formal-verification.md \"Settlement\").",
             "name": "paid_out",
             "type_": "i128"
           }
@@ -2635,6 +4782,58 @@
         "name": "SkipReason"
       }
     },
+    "SweepTerms": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "lp_expiry",
+            "type_": {
+              "udt": {
+                "name": "LpExpiryPolicy"
+              }
+            }
+          },
+          {
+            "doc": "Where expired user claims and void rounding dust go.",
+            "name": "residual_recipient",
+            "type_": "address"
+          }
+        ],
+        "lib": "",
+        "name": "SweepTerms"
+      }
+    },
+    "TradeSide": {
+      "kind": "udt_union_v0",
+      "spec": {
+        "cases": [
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Buy",
+              "type_": [
+                "i128"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Sell",
+              "type_": [
+                "i128"
+              ]
+            }
+          }
+        ],
+        "doc": "A trade's side and size, for `breaker_check` (issue #373): mirrors `do_buy`/`do_sell`'s own inputs so a preview matches the real call.",
+        "lib": "",
+        "name": "TradeSide"
+      }
+    },
     "WeightedKey": {
       "kind": "udt_struct_v0",
       "spec": {
@@ -2709,6 +4908,11 @@
             "value": 31
           },
           {
+            "doc": "`create_market` used a token missing from, or disabled in, the admin collateral allow-list (#151).",
+            "name": "CollateralNotAllowed",
+            "value": 39
+          },
+          {
             "doc": "Inbound collateral transfer delivered fewer (or different) units than expected, e.g. a fee-on-transfer or under-delivering token (#137).",
             "name": "CollateralShortfall",
             "value": 32
@@ -2739,9 +4943,19 @@
             "value": 6
           },
           {
+            "doc": "Allow-list parameters failed validation (decimals, seed bounds).",
+            "name": "InvalidCollateralParams",
+            "value": 33
+          },
+          {
             "doc": "",
             "name": "InvalidFee",
             "value": 3
+          },
+          {
+            "doc": "",
+            "name": "InvalidOutcomeIndex",
+            "value": 41
           },
           {
             "doc": "",
@@ -2780,6 +4994,16 @@
           },
           {
             "doc": "",
+            "name": "MarketResolverExpired",
+            "value": 37
+          },
+          {
+            "doc": "",
+            "name": "MarketResolverNotReady",
+            "value": 36
+          },
+          {
+            "doc": "",
             "name": "MarketTooLarge",
             "value": 15
           },
@@ -2787,6 +5011,11 @@
             "doc": "`accept_admin`/`cancel_admin_transfer` called with nothing proposed.",
             "name": "NoPendingAdmin",
             "value": 25
+          },
+          {
+            "doc": "",
+            "name": "NoPendingMarketResolver",
+            "value": 35
           },
           {
             "doc": "",
@@ -2825,6 +5054,11 @@
           },
           {
             "doc": "",
+            "name": "OldResolverConsentRequired",
+            "value": 38
+          },
+          {
+            "doc": "",
             "name": "Overflow",
             "value": 18
           },
@@ -2857,6 +5091,11 @@
             "doc": "`finalize_market` called before the redemption deadline.",
             "name": "RedemptionWindowOpen",
             "value": 28
+          },
+          {
+            "doc": "",
+            "name": "ResolverMismatch",
+            "value": 34
           },
           {
             "doc": "",
@@ -2927,6 +5166,160 @@
         ],
         "prefix_topics": [
           "admin_transferred"
+        ]
+      }
+    },
+    "CatMarketCreated": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "CatMarketCreated",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "creator",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "category",
+            "type_": {
+              "udt": {
+                "name": "Category"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "close_time",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "seed_amount",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "probs_bps",
+            "type_": {
+              "vec": {
+                "element_type": "u32"
+              }
+            }
+          }
+        ],
+        "prefix_topics": [
+          "cat_market_created"
+        ]
+      }
+    },
+    "CatMarketResolved": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "CatMarketResolved",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "outcome_index",
+            "type_": {
+              "option": {
+                "value_type": "u32"
+              }
+            }
+          }
+        ],
+        "prefix_topics": [
+          "cat_market_resolved"
+        ]
+      }
+    },
+    "CatTrade": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "CatTrade",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "trader",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "outcome_index",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "is_buy",
+            "type_": "bool"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "collateral",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "shares",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "fee",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "reserves",
+            "type_": {
+              "vec": {
+                "element_type": "i128"
+              }
+            }
+          }
+        ],
+        "prefix_topics": [
+          "cat_trade"
         ]
       }
     },
@@ -3153,7 +5546,7 @@
             "type_": "u64"
           },
           {
-            "doc": "Everything swept to the treasury: expired user claims, an unclaimed LP remainder, rounding dust and accrued fees.",
+            "doc": "Everything swept out of the market: expired user claims, an unclaimed LP remainder, rounding dust and accrued fees. Kept unchanged for compatibility; `MarketFinalizedSplit` (issue #372) reports where each part actually went — it is no longer necessarily one single transfer to the treasury.",
             "location": "data",
             "name": "swept",
             "type_": "i128"
@@ -3173,6 +5566,62 @@
         ],
         "prefix_topics": [
           "market_finalized"
+        ]
+      }
+    },
+    "MarketFinalizedSplit": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "Per-component breakdown of a `finalize_market` sweep (issue #372): `protocol_fees + residual + lp_amount == MarketFinalized::swept`, always.",
+        "lib": "",
+        "name": "MarketFinalizedSplit",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "`Market::fees_accrued` at finalization, paid to `protocol_recipient`.",
+            "location": "data",
+            "name": "protocol_fees",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "protocol_recipient",
+            "type_": "address"
+          },
+          {
+            "doc": "Expired user claims plus void rounding dust, paid to `residual_recipient`.",
+            "location": "data",
+            "name": "residual",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "residual_recipient",
+            "type_": "address"
+          },
+          {
+            "doc": "The unclaimed LP pool remainder plus unclaimed LP fees, paid to `lp_recipient` (the creator, or the residual recipient — see `SweepTerms`/`LpExpiryPolicy`, including the no-trustline fallback).",
+            "location": "data",
+            "name": "lp_amount",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "lp_recipient",
+            "type_": "address"
+          }
+        ],
+        "prefix_topics": [
+          "market_finalized_split"
         ]
       }
     },
@@ -3207,6 +5656,128 @@
         ],
         "prefix_topics": [
           "market_resolved"
+        ]
+      }
+    },
+    "MarketResolvedScalar": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "MarketResolvedScalar",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "payout_long_bps",
+            "type_": "u32"
+          }
+        ],
+        "prefix_topics": [
+          "market_resolved_scalar"
+        ]
+      }
+    },
+    "MarketResolverChanged": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "MarketResolverChanged",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "old",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "new",
+            "type_": "address"
+          }
+        ],
+        "prefix_topics": [
+          "market_resolver_changed"
+        ]
+      }
+    },
+    "MarketResolverProposed": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "MarketResolverProposed",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "old",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "new",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "eta",
+            "type_": "u64"
+          }
+        ],
+        "prefix_topics": [
+          "market_resolver_proposed"
+        ]
+      }
+    },
+    "OracleGrown": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "`grow_oracle` pre-initialised slots up to `cardinality_next` (issue #374). Applied at the next ring wrap, not immediately.",
+        "lib": "",
+        "name": "OracleGrown",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "cardinality_next",
+            "type_": "u32"
+          }
+        ],
+        "prefix_topics": [
+          "oracle_grown"
         ]
       }
     },
@@ -3553,6 +6124,84 @@
         ],
         "prefix_topics": [
           "trade"
+        ]
+      }
+    },
+    "TradeV2": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "TradeV2",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "trader",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "outcome",
+            "type_": {
+              "udt": {
+                "name": "Outcome"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "is_buy",
+            "type_": "bool"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "collateral",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "shares",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "fee",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "fee_bps",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "reserve_yes",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "reserve_no",
+            "type_": "i128"
+          }
+        ],
+        "prefix_topics": [
+          "trade_v2"
         ]
       }
     },

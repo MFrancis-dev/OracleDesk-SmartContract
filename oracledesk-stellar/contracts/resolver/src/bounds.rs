@@ -25,7 +25,7 @@ pub const MIN_STALENESS_SECS: u64 = 1;
 /// Returns `Err(InvalidConfig)` if `window` is outside `[MIN_WINDOW_SECS,
 /// MAX_WINDOW_SECS]`.
 fn check_window(window: u64) -> Result<(), Error> {
-    if window < MIN_WINDOW_SECS || window > MAX_WINDOW_SECS {
+    if !(MIN_WINDOW_SECS..=MAX_WINDOW_SECS).contains(&window) {
         Err(Error::InvalidConfig)
     } else {
         Ok(())
@@ -35,7 +35,7 @@ fn check_window(window: u64) -> Result<(), Error> {
 /// Returns `Err(InvalidConfig)` if `staleness` is outside `[MIN_STALENESS_SECS,
 /// MAX_STALENESS_SECS]`.
 fn check_staleness(staleness: u64) -> Result<(), Error> {
-    if staleness < MIN_STALENESS_SECS || staleness > MAX_STALENESS_SECS {
+    if !(MIN_STALENESS_SECS..=MAX_STALENESS_SECS).contains(&staleness) {
         Err(Error::InvalidConfig)
     } else {
         Ok(())
@@ -88,5 +88,7 @@ pub fn validate_spec_bounds(_env: &Env, rule: &ResolutionSpec) -> Result<(), Err
         ResolutionSpec::Committee(_) => Ok(()),
         ResolutionSpec::Hybrid(cfg) => validate_hybrid_bounds(cfg),
         ResolutionSpec::HybridV2(cfg) => validate_hybrid_v2_bounds(cfg),
+        ResolutionSpec::CategoricalSigners(cfg) => check_window(cfg.dispute_window),
+        ResolutionSpec::Scalar(cfg) => check_staleness(cfg.max_staleness),
     }
 }

@@ -466,14 +466,13 @@ impl Sim {
                     (e.amount, e.open)
                 })
                 .collect();
-            // An admin pause is one of the independent reasons in `ModeState`
-            // (issue #272); a drawdown halt is not modelled by this search.
+            // `Paused` is the compatibility mirror of the admin pause in the
+            // legacy instance flags; drawdown halts are not modelled here.
             let paused = self
                 .env
                 .storage()
                 .instance()
-                .get::<_, treasury::ModeState>(&DataKey::ModeState)
-                .map(|m| m.admin_pause_at.is_some())
+                .get::<_, bool>(&DataKey::Paused)
                 .unwrap_or(false);
             (exposures, paused)
         });

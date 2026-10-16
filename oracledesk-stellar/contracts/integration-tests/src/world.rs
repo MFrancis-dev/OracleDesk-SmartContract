@@ -188,7 +188,7 @@ impl World {
                 &policy,
             ),
         );
-        let registry_id = env.register(reasoning_registry::WASM, (admin.clone(),));
+        let registry_id = env.register(reasoning_registry::WASM, (admin.clone(), core_id.clone()));
         // The router is stateless after construction; the native type is used
         // because this crate does not ship a router.wasm yet.
         let router_id = env.register(

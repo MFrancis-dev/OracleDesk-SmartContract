@@ -2,6 +2,7 @@ use super::*;
 use market_core::MarketStatus;
 // Test-only import of the vendored registry. Kept out of the crate root: the
 // contract import's spec types would collide with the router's own event types.
+#[allow(clippy::too_many_arguments)]
 mod reasoning_registry {
     soroban_sdk::contractimport!(file = "reasoning_registry.wasm");
 }
@@ -56,6 +57,7 @@ fn envelope(env: &Env, market_core: &Address, rule: ResolutionSpec) -> Resolutio
 
 fn fixture() -> Fixture {
     let env = Env::default();
+    env.cost_estimate().budget().reset_unlimited();
     env.mock_all_auths();
     env.ledger().set_timestamp(1_000);
     env.ledger().set_network_id(NETWORK_ID);
@@ -68,9 +70,6 @@ fn fixture() -> Fixture {
     let collateral = env.register_stellar_asset_contract_v2(admin.clone());
     let token = StellarAssetClient::new(&env, &collateral.address());
     token.mint(&creator, &(1_000 * 10_000_000_i128));
-
-    let registry_id = env.register(reasoning_registry::WASM, (admin.clone(),));
-    let registry = RegistryClient::new(&env, &registry_id);
 
     // market-core first needs a resolver address; deploy the real resolver
     // against a placeholder core, then deploy market-core, then re-point the
@@ -88,6 +87,11 @@ fn fixture() -> Fixture {
             10_000u32,
         ),
     );
+    let registry_id = env.register(
+        reasoning_registry::WASM,
+        (admin.clone(), market_core_id.clone()),
+    );
+    let registry = RegistryClient::new(&env, &registry_id);
     env.register_at(
         &resolver_id,
         resolver::WASM,

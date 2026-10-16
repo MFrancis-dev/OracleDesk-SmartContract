@@ -8,12 +8,6 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `market-core` | `is_closed` | View | spec-verified pure read |
 | `market-core` | `purge_closed_positions` | Permissionless | anyone may prune closed position entries |
 | `market-core` | `__constructor` | Permissionless | deployment only |
-| `market-core` | `add_collateral` | Signer | Admin |
-| `market-core` | `set_collateral_enabled` | Signer | Admin |
-| `market-core` | `collateral_params` | View | spec-verified pure read |
-| `market-core` | `get_market_collateral` | View | spec-verified pure read |
-| `market-core` | `market_collateral_info` | View | spec-verified pure read |
-| `market-core` | `locked` | View | spec-verified pure read |
 | `market-core` | `propose_admin` | Signer | Admin |
 | `market-core` | `accept_admin` | Signer | PendingAdmin |
 | `market-core` | `cancel_admin_transfer` | Signer | Admin |
@@ -27,7 +21,6 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `market-core` | `set_default_breaker` | Signer | Admin |
 | `market-core` | `set_default_redeem_horizon` | Signer | Admin |
 | `market-core` | `create_market` | Signer | Creator |
-| `market-core` | `create_market_with_collateral` | Signer | Creator |
 | `market-core` | `buy` | Signer | Trader |
 | `market-core` | `buy_v2` | Signer | Trader |
 | `market-core` | `sell` | Signer | Trader |
@@ -61,6 +54,41 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `market-core` | `breaker_config` | View | spec-verified pure read |
 | `market-core` | `breaker_state` | View | spec-verified pure read |
 | `market-core` | `would_trip` | View | spec-verified pure read |
+| `market-core` | `accept_market_resolver` | Permissionless | only the pending/new resolver contracts can satisfy the nested require_auth; no external signer |
+| `market-core` | `breaker_check` | View | spec-verified pure read |
+| `market-core` | `breaker_config_v2` | View | spec-verified pure read |
+| `market-core` | `buy_cat` | Signer | Trader |
+| `market-core` | `cancel_market_resolver` | Signer | Admin |
+| `market-core` | `claim_pool_remainder_cat` | Signer | Holder |
+| `market-core` | `create_categorical_market` | Signer | Creator |
+| `market-core` | `create_market_with_fees` | Signer | Creator |
+| `market-core` | `create_scalar_market` | Signer | Creator |
+| `market-core` | `current_fee_bps` | View | spec-verified pure read |
+| `market-core` | `extend_market_ttl` | Permissionless | anyone may extend TTL without changing balances |
+| `market-core` | `fee_schedule` | View | spec-verified pure read |
+| `market-core` | `finalize_preview` | View | spec-verified pure read |
+| `market-core` | `get_cat_market` | View | spec-verified pure read |
+| `market-core` | `get_cat_position` | View | spec-verified pure read |
+| `market-core` | `get_prices_cat` | View | spec-verified pure read |
+| `market-core` | `get_scalar_meta` | View | spec-verified pure read |
+| `market-core` | `grow_oracle` | Signer | Caller |
+| `market-core` | `market_kind` | View | spec-verified pure read |
+| `market-core` | `market_resolver` | View | spec-verified pure read |
+| `market-core` | `propose_market_resolver` | Signer | Admin |
+| `market-core` | `quote_buy_at` | View | spec-verified pure read |
+| `market-core` | `quote_buy_cat` | View | spec-verified pure read |
+| `market-core` | `redeem_cat` | Signer | Holder |
+| `market-core` | `resolve_cat` | Permissionless | only the configured resolver contract can satisfy the nested require_auth; no external signer |
+| `market-core` | `resolve_scalar` | Permissionless | only the configured resolver contract can satisfy the nested require_auth; no external signer |
+| `market-core` | `sell_cat` | Signer | Trader |
+| `market-core` | `set_default_breaker_v2` | Signer | Admin |
+| `market-core` | `set_default_fee_schedule` | Signer | Admin |
+| `market-core` | `set_default_lp_expiry` | Signer | Admin |
+| `market-core` | `set_default_oracle_bucket` | Signer | Admin |
+| `market-core` | `snapshot_legacy_resolver` | Permissionless | copies the configured resolver; no caller-gated state |
+| `market-core` | `sweep_terms` | View | spec-verified pure read |
+| `market-core` | `twap_between` | View | spec-verified pure read |
+| `market-core` | `would_trip_sell` | View | spec-verified pure read |
 | `resolver` | `attest_v1_disabled` | View | spec-verified pure read |
 | `resolver` | `consent_resolver_migration` | Signer | Admin |
 | `resolver` | `disable_attest_v1` | Signer | Admin |
@@ -77,10 +105,6 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `resolver` | `submit_signatures_v2` | Permissionless | signatures carry the authority; no tx signer is required |
 | `resolver` | `twap_grid` | View | spec-verified pure read |
 | `resolver` | `twap_samples` | View | spec-verified pure read |
-| `resolver` | `legacy_spec_hash` | Permissionless | pure hash helper |
-| `resolver` | `spec_v2_hash` | Permissionless | pure hash helper |
-| `resolver` | `scaled_spec_hash` | Permissionless | pure hash helper |
-| `resolver` | `twap_spec_hash` | Permissionless | pure hash helper |
 | `resolver` | `__constructor` | Permissionless | deployment only |
 | `resolver` | `market_core` | View | spec-verified pure read |
 | `resolver` | `rule_kind` | View | spec-verified pure read |
@@ -136,6 +160,11 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `resolver` | `state` | View | spec-verified pure read |
 | `resolver` | `spec_kind` | View | spec-verified pure read |
 | `resolver` | `trade_status` | View | spec-verified pure read |
+| `resolver` | `attest_cat` | Signer | Signer |
+| `resolver` | `finalize_cat` | Permissionless | anyone may finalise once the threshold is met |
+| `resolver` | `register_cat_signer_spec` | View | spec-verified pure read |
+| `resolver` | `register_scalar_spec` | View | spec-verified pure read |
+| `resolver` | `resolve_scalar_price` | Permissionless | anyone may resolve from the committed price feed after close |
 | `treasury` | `accept_predecessor` | Signer | Admin |
 | `treasury` | `assets_of` | View | spec-verified pure read |
 | `treasury` | `begin_migration` | Signer | Admin |
@@ -174,9 +203,6 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `treasury` | `get_global` | View | spec-verified pure read |
 | `treasury` | `available_capital` | View | spec-verified pure read |
 | `treasury` | `liquid_capital` | View | spec-verified pure read |
-| `treasury` | `available_capital_of` | View | spec-verified pure read |
-| `treasury` | `token_caps` | View | spec-verified pure read |
-| `treasury` | `set_token_caps` | Signer | Admin |
 | `treasury` | `capital_breakdown` | View | spec-verified pure read |
 | `treasury` | `daily_usage` | View | spec-verified pure read |
 | `treasury` | `daily_usage_detail` | View | spec-verified pure read |
@@ -187,33 +213,6 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `treasury` | `net_position` | View | spec-verified pure read |
 | `treasury` | `market_valuation` | View | spec-verified pure read |
 | `treasury` | `set_paused` | Permissionless | delegates to pause/unpause, both admin-gated |
-| `treasury` | `pause` | Signer | Admin |
-| `treasury` | `set_unwinder` | Signer | Admin |
-| `treasury` | `unwinder` | View | spec-verified pure read |
-| `treasury` | `set_exit_floor` | Signer | Admin |
-| `treasury` | `set_default_exit_floor` | Signer | Admin |
-| `treasury` | `exit_floor` | View | spec-verified pure read |
-| `treasury` | `unwound` | View | spec-verified pure read |
-| `treasury` | `propose_op` | Signer | Admin |
-| `treasury` | `execute_op` | Permissionless | delayed admin proposal is the authority |
-| `treasury` | `cancel_op` | Signer | Admin |
-| `treasury` | `pending_op` | View | spec-verified pure read |
-| `treasury` | `correlation_caps` | View | spec-verified pure read |
-| `treasury` | `category_exposure` | View | spec-verified pure read |
-| `treasury` | `bucket_exposure` | View | spec-verified pure read |
-| `treasury` | `correlation_headroom` | View | spec-verified pure read |
-| `treasury` | `pending_correlation_caps` | View | spec-verified pure read |
-| `treasury` | `propose_correlation_caps` | Signer | Admin |
-| `treasury` | `execute_correlation_caps` | Permissionless | delayed admin proposal is the authority |
-| `treasury` | `cancel_correlation_caps` | Signer | Admin |
-| `treasury` | `unpause` | Signer | Admin |
-| `treasury` | `resume_agents` | Signer | Admin |
-| `treasury` | `declare_emergency` | Signer | Admin |
-| `treasury` | `end_emergency` | Signer | Admin |
-| `treasury` | `set_mode` | Signer | Admin |
-| `treasury` | `mode` | View | spec-verified pure read |
-| `treasury` | `mode_state` | View | spec-verified pure read |
-| `treasury` | `allowed` | View | spec-verified pure read |
 | `treasury` | `set_agent` | Signer | Admin |
 | `treasury` | `execute_agent` | Permissionless | delayed admin proposal is the authority |
 | `treasury` | `cancel_agent` | Signer | Admin |
@@ -239,11 +238,6 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `treasury` | `execute_price_policy` | Permissionless | delayed admin proposal is the authority |
 | `treasury` | `cancel_price_policy` | Signer | Admin |
 | `treasury` | `pending_price_policy` | View | spec-verified pure read |
-| `treasury` | `get_resolvability_policy` | View | spec-verified pure read |
-| `treasury` | `set_resolvability_policy` | Signer | Admin |
-| `treasury` | `execute_resolvability_policy` | Permissionless | delayed admin proposal is the authority |
-| `treasury` | `cancel_resolvability_policy` | Signer | Admin |
-| `treasury` | `pending_resolvability_policy` | View | spec-verified pure read |
 | `treasury` | `nav` | View | spec-verified pure read |
 | `treasury` | `nav_detail` | View | spec-verified pure read |
 | `treasury` | `audit_mark` | Permissionless | read-only audit view |
@@ -257,7 +251,6 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `treasury` | `open_market_count` | View | spec-verified pure read |
 | `treasury` | `open_market_at` | View | spec-verified pure read |
 | `treasury` | `deposit` | Signer | Holder |
-| `treasury` | `deposit_token` | Signer | Holder |
 | `treasury` | `request_withdraw` | Signer | Holder |
 | `treasury` | `claim_withdraw` | Permissionless | pays a previously queued ticket; no admin discretion |
 | `treasury` | `emergency_withdraw` | Signer | Holder |
@@ -266,7 +259,6 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `treasury` | `execute_trace_policy` | Permissionless | delayed admin proposal is the authority |
 | `treasury` | `cancel_trace_policy` | Signer | Admin |
 | `treasury` | `agent_create_market` | Signer | Agent |
-| `treasury` | `agent_create_market_collateral` | Signer | Agent |
 | `treasury` | `agent_create_market_and_reveal` | Signer | Agent |
 | `treasury` | `agent_create_market_reveal_v2` | Signer | Agent |
 | `treasury` | `agent_buy` | Signer | Agent |
@@ -300,9 +292,14 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `treasury` | `allocate_to_yield` | Signer | Admin |
 | `treasury` | `recall_from_yield` | Signer | Admin |
 | `treasury` | `disable_yield` | Signer | Admin |
-| `treasury` | `set_successor` | Signer | Admin |
 | `treasury` | `migrate_markets` | Signer | Admin, Agent |
-| `treasury` | `unwind_sell` | Signer | Agent |
+| `treasury` | `agent_buy_cat` | Signer | Agent |
+| `treasury` | `close_epoch` | Permissionless | anyone may close an elapsed epoch |
+| `treasury` | `epoch` | View | spec-verified pure read |
+| `treasury` | `pending_deposit` | View | spec-verified pure read |
+| `treasury` | `pending_redeem` | View | spec-verified pure read |
+| `treasury` | `settle_deposit` | Permissionless | settles a closed-epoch pending deposit; no signer |
+| `treasury` | `settle_redeem` | Permissionless | settles a closed-epoch pending redeem; no signer |
 | `reasoning-registry` | `action_grace` | View | spec-verified pure read |
 | `reasoning-registry` | `agent_chain_trace_at` | View | spec-verified pure read |
 | `reasoning-registry` | `extend_agent` | Permissionless | anyone may pay to extend an agent entry |
@@ -382,8 +379,6 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `reasoning-registry` | `key_traces` | View | spec-verified pure read |
 | `reasoning-registry` | `key_affected_from` | View | spec-verified pure read |
 | `reasoning-registry` | `affected_traces` | View | spec-verified pure read |
-| `reasoning-registry` | `key_bind_message` | View | spec-verified pure read |
-| `reasoning-registry` | `trace_attestation_message` | View | spec-verified pure read |
 | `router` | `__constructor` | Permissionless | deployment only |
 | `router` | `create_and_reveal` | Signer | Creator |
 | `router` | `agent_create_and_reveal` | Signer | Agent |
@@ -412,3 +407,9 @@ Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.
 | `timelock` | `delay_for` | View | spec-verified pure read |
 | `timelock` | `operation` | View | spec-verified pure read |
 | `timelock` | `operation_count` | View | spec-verified pure read |
+| `timelock` | `emergency_rule` | View | spec-verified pure read |
+| `timelock` | `emergency_rules` | View | spec-verified pure read |
+| `timelock` | `emergency_use` | View | spec-verified pure read |
+| `timelock` | `remove_emergency_rule` | Signer | Canceller |
+| `timelock` | `renew_emergency_rule` | Permissionless | only a scheduled self-call on the timelock can apply a renewal |
+| `timelock` | `set_emergency_rule` | Permissionless | only a scheduled self-call on the timelock can apply a rule |

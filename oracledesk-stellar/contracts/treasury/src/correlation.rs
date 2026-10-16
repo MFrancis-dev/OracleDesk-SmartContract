@@ -1,36 +1,36 @@
-//! Correlated-risk caps by market category and close-date bucket (#49/#259).
-//!
-//! `max_trade`, `max_market` and `max_daily` don't bound correlated risk: ten
-//! Crypto markets that all close the same week can each stay under
-//! `max_market` and be spread across days to stay under `max_daily`, yet all
-//! lose together. These helpers add the two missing dimensions, exposure per
-//! `Category` and per close-date bucket.
-//!
-//! Notes on semantics (net / cost-basis, not lifetime):
-//! - Exposure is `collateral_in - collateral_out` per market, floored at 0,
-//!   and is released by sells, redemptions, claims, settlement and migration.
-//! - A profitable sell can drive a market's basis to zero but never below, so
-//!   profit in one market cannot create headroom in another.
-//! - `close_time / bucket_secs` puts markets closing either side of a bucket
-//!   boundary (e.g. 23:59 vs 00:01) in different buckets. Counting a market
-//!   toward the next bucket too is out of scope.
-//! - `bucket_secs` may not change while any correlated exposure is open,
-//!   otherwise releases would decrement the wrong bucket.
-//!
-//! Storage keys use `category_index` (a `u32`), not the imported `Category`,
-//! so they don't depend on the vendored enum's Rust identity.
+// Correlated-risk caps by market category and close-date bucket (#49/#259).
+//
+// `max_trade`, `max_market` and `max_daily` don't bound correlated risk: ten
+// Crypto markets that all close the same week can each stay under
+// `max_market` and be spread across days to stay under `max_daily`, yet all
+// lose together. These helpers add the two missing dimensions, exposure per
+// `Category` and per close-date bucket.
+//
+// Notes on semantics (net / cost-basis, not lifetime):
+// - Exposure is `collateral_in - collateral_out` per market, floored at 0,
+//   and is released by sells, redemptions, claims, settlement and migration.
+// - A profitable sell can drive a market's basis to zero but never below, so
+//   profit in one market cannot create headroom in another.
+// - `close_time / bucket_secs` puts markets closing either side of a bucket
+//   boundary (e.g. 23:59 vs 00:01) in different buckets. Counting a market
+//   toward the next bucket too is out of scope.
+// - `bucket_secs` may not change while any correlated exposure is open,
+//   otherwise releases would decrement the wrong bucket.
+//
+// Storage keys use `category_index` (a `u32`), not the imported `Category`,
+// so they don't depend on the vendored enum's Rust identity.
 
 use crate::{market_core::Category, Error};
 
-/// Number of `Category` variants in market-core.
+// Number of `Category` variants in market-core.
 pub const CATEGORY_COUNT: u32 = 6;
-/// Shortest allowed bucket: one day.
+// Shortest allowed bucket: one day.
 pub const MIN_BUCKET_SECS: u64 = 86_400;
-/// Sanity ceiling for a category cap, as a multiple of `max_daily`.
+// Sanity ceiling for a category cap, as a multiple of `max_daily`.
 pub const CATEGORY_CAP_DAILY_MULTIPLE: i128 = 30;
 
-/// Discriminant of a market-core `Category`, in declaration order. Exhaustive
-/// so a new upstream variant fails to compile here instead of mis-indexing.
+// Discriminant of a market-core `Category`, in declaration order. Exhaustive
+// so a new upstream variant fails to compile here instead of mis-indexing.
 pub fn category_index(category: &Category) -> u32 {
     match category {
         Category::Crypto => 0,
@@ -42,8 +42,8 @@ pub fn category_index(category: &Category) -> u32 {
     }
 }
 
-/// Close-date bucket of a market. Fixed at first touch: `close_time` is
-/// immutable in market-core.
+// Close-date bucket of a market. Fixed at first touch: `close_time` is
+// immutable in market-core.
 pub fn close_bucket(close_time: u64, bucket_secs: u64) -> Result<u64, Error> {
     if bucket_secs < MIN_BUCKET_SECS {
         return Err(Error::InvalidConfig);
@@ -51,7 +51,7 @@ pub fn close_bucket(close_time: u64, bucket_secs: u64) -> Result<u64, Error> {
     Ok(close_time / bucket_secs)
 }
 
-/// Validates correlation caps against the existing market/daily caps.
+// Validates correlation caps against the existing market/daily caps.
 pub fn validate_correlation_caps(
     max_per_category: &[i128],
     max_per_bucket: i128,
@@ -78,9 +78,9 @@ pub fn validate_correlation_caps(
     Ok(())
 }
 
-/// Checks a new reservation against the category and bucket caps and returns
-/// the new totals. Writes nothing, so callers can keep "check all, then write
-/// all": a failure here must leave market/daily accounting untouched.
+// Checks a new reservation against the category and bucket caps and returns
+// the new totals. Writes nothing, so callers can keep "check all, then write
+// all": a failure here must leave market/daily accounting untouched.
 pub fn check_correlated(
     max_per_category: &[i128],
     max_per_bucket: i128,

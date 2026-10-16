@@ -69,6 +69,15 @@ export interface Deployments {
   };
 }
 
+/** Subset of market-core's `Market` the agents consume. i128 maps to bigint
+ * and u64 to bigint per the generated bindings (`u32` -> number). */
+export interface MarketView {
+  close_time: bigint;
+  fee_bps: number;
+  reserve_yes: bigint;
+  reserve_no: bigint;
+}
+
 export function loadDeployments(
   path = process.env.DEPLOYMENTS_PATH ?? join(REPO_ROOT, "deployments", "testnet.json"),
 ): Deployments {
@@ -603,7 +612,7 @@ export class StellarAdapter {
 
       const stats = await this.feeStats();
       const counter = { count: 0 };
-      await submitSorobanTransaction({
+      const result = await submitSorobanTransaction({
         id: decisionId,
         transaction: prepared,
         server: this.rpcServer(),
@@ -645,7 +654,6 @@ export class StellarAdapter {
     }
     const tx = assembled.signed;
     if (!tx) throw new NotSubmittedError(`${methodName}: signing did not produce an envelope`);
-    const decisionId = this.decisionId(methodName);
     const result = await submitSorobanTransaction({
       id: decisionId,
       transaction: tx,
@@ -1055,6 +1063,18 @@ export class StellarAdapter {
       reserveNo: BigInt(m.reserve_no),
       feeBps: BigInt(m.fee_bps),
     };
+  }
+
+  /**
+   * Reads market-core's `current_fee_bps` view: the fee a trade would pay
+   * right now, including any dynamic `FeeSchedule`. The flat `Market.fee_bps`
+   * snapshot ignores the schedule, so quoting off it would understate the fee
+   * near close. Read-only, simulates only.
+   */
+  async currentFeeBps(marketId: bigint): Promise<number> {
+    const client = await this.client<TypedMarketCoreClient>("market_core", "@oracledesk/bindings-market-core");
+    const { result } = await client.current_fee_bps({ market_id: marketId });
+    return Number(unwrapContractResult("current_fee_bps", result));
   }
 
   /**

@@ -59,6 +59,22 @@ pub enum MarketStatus {
     Resolved(Outcome),
     /// Invalid market. Every share redeems at 0.5.
     Void,
+    // Scalar (range) market, final: LONG shares pay `payout_long_bps /
+    // 10_000` and SHORT shares the complement. Appended last so stored
+    // `Resolved`/`Void` values keep their encoding; readers compiled
+    // against older bindings fail to decode this one.
+    ResolvedScalar(u32),
+}
+
+// Display metadata of a scalar market: the `[lower, upper]` range of the
+// committed resolution spec, in the feed's raw units. Stored under
+// `DataKey::Scalar(u64)` at creation; the resolver's revealed spec is the
+// authoritative copy, this entry only tells UIs what to display.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ScalarMeta {
+    pub lower: i128,
+    pub upper: i128,
 }
 
 // ---------------------------------------------------------------------------
@@ -217,6 +233,38 @@ pub enum ResolutionSpec {
     /// Extended hybrid with richer fallback authority (issue #314).
     /// Appended last to preserve discriminant positions of existing variants.
     HybridV2(HybridConfigV2),
+    // Categorical counterpart of `Signers` (appended, tag 7).
+    CategoricalSigners(CatSignerConfig),
+    // Scalar counterpart of `Price` (appended, tag 8): the binary pool
+    // settles at a fractional LONG payout instead of a side.
+    Scalar(ScalarPriceConfig),
+}
+
+// Categorical signer committee: like [`SignerConfig`], but signers attest one
+// outcome *index* of a categorical market instead of Yes/No. `outcome_count`
+// binds the market's outcome set to the commitment (2..=8), so a reveal
+// cannot silently change how many outcomes signers are voting on.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CatSignerConfig {
+    pub signers: Vec<Address>,
+    pub threshold: u32,
+    pub dispute_window: u64,
+    pub outcome_count: u32,
+}
+
+// Scalar (range) counterpart of [`PriceConfig`]. The market settles on the
+// fractional position of `price` inside `[lower, upper]`:
+// `payout_long_bps = (clamped_price - lower) / (upper - lower)`, and the
+// SHORT side pays the complement.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScalarPriceConfig {
+    pub reflector: Address,
+    pub asset: OracleAsset,
+    pub lower: i128,
+    pub upper: i128,
+    pub max_staleness: u64,
 }
 
 /// Versioned commitment envelope. Unlike a bare [`ResolutionSpec`] it binds the

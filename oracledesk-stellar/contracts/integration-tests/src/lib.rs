@@ -13,6 +13,7 @@ pub mod resolver {
     soroban_sdk::contractimport!(file = "wasm/resolver.wasm");
 }
 
+#[allow(clippy::too_many_arguments)]
 pub mod treasury {
     soroban_sdk::contractimport!(file = "wasm/treasury.wasm");
 }

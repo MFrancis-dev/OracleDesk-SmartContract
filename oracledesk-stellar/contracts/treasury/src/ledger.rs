@@ -1,12 +1,12 @@
-/// Treasury ledger segregation module (Issue #141)
-///
-/// Implements internal sub-accounts in the treasury:
-/// - `AgentCapital`: trading capital available to agents
-/// - `ProtocolRevenue`: fees collected from markets
-/// - `Unallocated`: deposits and unattributed inflows
-///
-/// Each inflow is attributed to a source, agent entrypoints draw only from
-/// `AgentCapital`, and movements between buckets are explicit and auditable.
+// Treasury ledger segregation module (Issue #141)
+//
+// Implements internal sub-accounts in the treasury:
+// - `AgentCapital`: trading capital available to agents
+// - `ProtocolRevenue`: fees collected from markets
+// - `Unallocated`: deposits and unattributed inflows
+//
+// Each inflow is attributed to a source, agent entrypoints draw only from
+// `AgentCapital`, and movements between buckets are explicit and auditable.
 
 use soroban_sdk::{panic_with_error, Address, Env};
 
@@ -14,7 +14,7 @@ use soroban_sdk::{panic_with_error, Address, Env};
 #[cfg_attr(test, path = "lib.rs")]
 use crate::{DataKey, Error};
 
-/// Treasury balance bucket.
+// Treasury balance bucket.
 #[soroban_sdk::contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Bucket {
@@ -23,26 +23,26 @@ pub enum Bucket {
     Unallocated,
 }
 
-/// Internal ledger tracking three buckets.
+// Internal ledger tracking three buckets.
 #[soroban_sdk::contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ledger {
     pub agent_capital: i128,
     pub protocol_revenue: i128,
     pub unallocated: i128,
-    /// Real token balance when ledger was last reconciled.
+    // Real token balance when ledger was last reconciled.
     pub last_seen_balance: i128,
 }
 
 impl Ledger {
-    /// Total across all buckets.
+    // Total across all buckets.
     pub fn total(&self) -> i128 {
         self.agent_capital
             .saturating_add(self.protocol_revenue)
             .saturating_add(self.unallocated)
     }
 
-    /// Balance of a specific bucket.
+    // Balance of a specific bucket.
     pub fn balance(&self, bucket: Bucket) -> i128 {
         match bucket {
             Bucket::AgentCapital => self.agent_capital,
@@ -52,21 +52,21 @@ impl Ledger {
     }
 }
 
-/// Ledger event: unexplained inflow (third-party sweep_fees or donation).
+// Ledger event: unexplained inflow (third-party sweep_fees or donation).
 #[soroban_sdk::contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnattributedInflow {
     pub amount: i128,
 }
 
-/// Ledger event: balance decreased without treasury authorization (circuit breaker).
+// Ledger event: balance decreased without treasury authorization (circuit breaker).
 #[soroban_sdk::contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BalanceShortfall {
     pub amount: i128,
 }
 
-/// Ledger event: funds moved between buckets (admin).
+// Ledger event: funds moved between buckets (admin).
 #[soroban_sdk::contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BucketTransfer {
@@ -75,9 +75,9 @@ pub struct BucketTransfer {
     pub amount: i128,
 }
 
-/// Ledger helpers. Compile-time module only; integrate calls into Treasury impl.
+// Ledger helpers. Compile-time module only; integrate calls into Treasury impl.
 
-/// Load ledger from instance storage, or zero-initialize.
+// Load ledger from instance storage, or zero-initialize.
 pub fn load_ledger(env: &Env) -> Ledger {
     env.storage()
         .instance()
@@ -90,7 +90,7 @@ pub fn load_ledger(env: &Env) -> Ledger {
         })
 }
 
-/// Save ledger to instance storage with TTL extension.
+// Save ledger to instance storage with TTL extension.
 pub fn save_ledger(env: &Env, ledger: &Ledger) {
     const BUMP_THRESHOLD: u32 = 30 * 17_280;
     const BUMP_TO: u32 = 60 * 17_280;
@@ -101,7 +101,7 @@ pub fn save_ledger(env: &Env, ledger: &Ledger) {
         .extend_ttl(BUMP_THRESHOLD, BUMP_TO);
 }
 
-/// Credit a bucket (addition).
+// Credit a bucket (addition).
 pub fn credit(ledger: &mut Ledger, bucket: Bucket, amount: i128) {
     if amount < 0 {
         panic!("credit amount must be non-negative");
@@ -129,7 +129,7 @@ pub fn credit(ledger: &mut Ledger, bucket: Bucket, amount: i128) {
     }
 }
 
-/// Debit a bucket (subtraction). Returns error if insufficient.
+// Debit a bucket (subtraction). Returns error if insufficient.
 pub fn debit(env: &Env, ledger: &mut Ledger, bucket: Bucket, amount: i128) -> Result<(), Error> {
     if amount < 0 {
         panic_with_error!(env, Error::InvalidAmount);
@@ -160,8 +160,8 @@ pub fn debit(env: &Env, ledger: &mut Ledger, bucket: Bucket, amount: i128) -> Re
     Ok(())
 }
 
-/// Reconcile real balance against ledger.
-/// Returns the unexplained delta and whether contract is paused afterward.
+// Reconcile real balance against ledger.
+// Returns the unexplained delta and whether contract is paused afterward.
 pub fn reconcile_balance(
     env: &Env,
     ledger: &mut Ledger,
@@ -187,7 +187,7 @@ pub fn reconcile_balance(
     (delta, paused)
 }
 
-/// Verify invariant: sum of buckets ≤ real balance.
+// Verify invariant: sum of buckets ≤ real balance.
 pub fn check_invariant(ledger: &Ledger, real_balance: i128) -> bool {
     ledger.total() <= real_balance
 }

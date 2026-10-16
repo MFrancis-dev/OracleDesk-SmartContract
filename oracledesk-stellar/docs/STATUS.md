@@ -174,6 +174,78 @@ pinned Stellar CLI (a different version is installed locally), the vendored wasm
 was not refreshed, no testnet redeploy, and the nightly/coverage/formal GitHub
 workflows were not run on GitHub.
 
+## Contributor addendum: 2026-12-16 — categorical (#6), scalar (#7), dynamic fees (#9)
+
+Implemented together on `fix/6-7-9-categorical-scalar-dynamic-fees` (PR against
+`develop`): n-outcome categorical markets (2..=8 —
+`create_categorical_market` / `buy_cat` / `sell_cat` / `resolve_cat` /
+`redeem_cat` / `claim_pool_remainder_cat`), scalar range markets
+(`create_scalar_market` / `resolve_scalar` / `get_scalar_meta`, settled from
+a Reflector feed via `resolver.resolve_scalar_price`), and per-market
+dynamic fee schedules (`FeeSchedule` / `effective_fee_bps`,
+`create_market_with_fees`, `quote_buy_at`, `current_fee_bps`). The resolver
+also gained categorical signer resolution (`register_cat_signer_spec` /
+`attest_cat` / `finalize_cat`); the treasury added `agent_buy_cat` and
+dynamic-fee-aware binary/scalar trading; the agents' `chainCandidates` now
+replaces the flat `fee_bps` snapshot with `current_fee_bps`. Design and
+invariants: `docs/architecture.md`; storage and append-only-XDR decision:
+[ADR 0005](adr/0005-market-kind-storage-split.md). The branch also carries
+the minimum compile/build repairs needed to verify on the current `develop`
+merge state (treasury duplicate `Error` discriminants, missing `mode` module,
+`ResolutionSpec` match arms, timelock/market-core test compile fixes, and
+the broken merge fragments in `agents/runtime/lease.ts` / `runtime.ts` /
+`stellar/adapter.ts`).
+
+New math is mirrored in all three languages against one shared fixture file
+(`model/fee_fixtures.json`) that Python, Rust and TypeScript all read.
+
+Verified in this contributor session:
+- `cargo fmt --all -- --check` and `scripts/interface-manifest` fmt pass.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` passes.
+- `stellar contract build` (27.1.0, `ALLOW_CLI_MISMATCH=1`) builds all
+  contracts; vendored wasm copies/pins refreshed; `gen-bindings.sh`
+  regenerates bindings and `interface-manifest check` passes for resolver,
+  treasury, reasoning-registry, timelock and router after version/changelog
+  bumps. `market-core` / `test-oracle` interface check is blocked by a
+  pre-existing UTF-8 BOM at the start of `develop`'s `package.json`
+  (`expected value at line 1 column 1`).
+- Targeted Rust tests: `market-core` 190 passed / 4 pre-existing failures /
+  2 ignored (the same 4 fail on `develop` e8846f8); `resolver` 215 passed /
+  1 ignored; `router` 8, `signer-stake` 2, `test-oracle` 10, `outcome-token`
+  5, `oracledesk-types` 8, `adversarial-mocks` 2; treasury new categorical
+  tests 2 passed and treasury adversarial 6 passed (treasury's 4 remaining
+  failures also exist on `develop`); `spec-hash` 15 passed;
+  `interface-manifest` 27 passed.
+- `python3 model/fpmm_bounds.py --quick` passes; `python3 model/fpmm_model.py`
+  fails on a pre-existing committed vector line 35 (`merge_max`) that fails
+  identically on `develop`.
+- `agents`: full suite 432 tests, 418 passed / 14 failed, with all 14
+  failures reproducing pre-existing `develop` issues (committed shared vector
+  line 35, `config` BigInt serialization, runtime spawn path, decision-trace
+  fixtures, availability fixtures); the new `runtime/wiring.test.ts` 3/3 and
+  `core/fpmm.test.ts` 25/26 (only shared vector line 35) pass. Standalone
+  `tsc --noEmit` remains blocked on pre-existing `develop` type/rootDir
+  errors.
+- `x402` build and tests pass (147 passed); all 7 binding packages
+  `npm install && npm run build` pass.
+- Integration workspace tests are blocked before assertions by the
+  pre-existing Soroban size limit: `treasury.wasm` is 168,840 B on this
+  branch vs. the 131,072 B code-entry / 132,096 B write limit, and `develop`'s
+  own 154,743 B treasury wasm already exceeds it.
+
+**Release note for bindings consumers:** `MarketStatus` and
+`ResolutionSpec` gained *appended* variants (`ResolvedScalar`, tag 3;
+`CategoricalSigners` tag 7; `Scalar` tag 8). Values using them cannot be
+decoded by bindings generated before this change — regenerate; the committed
+`packages/bindings` in this PR are regenerated.
+
+**Not** (re)verified: no testnet redeploy — the deployed contracts and
+`deployments/testnet.json` predate these changes, so the new entrypoints
+have contract-level and off-chain tests only, not a real-ledger
+transaction. Categorical markets keep a flat fee (the dynamic schedule
+applies to binary and scalar markets) and neither new kind has a live
+testnet transaction yet. GitHub CI has not been run on the branch yet.
+
 ## Phase 0: recon and safety
 
 **Toolchain** (as installed in the environment this was built in):

@@ -154,8 +154,8 @@ export function chainCandidates(
   sources: readonly MarketFairValueSource[] = [],
   nowSecs: () => number = () => Math.floor(Date.now() / 1000),
   onEstimateError?: (source: string, error: unknown) => void,
+  reader: Pick<ChainStateReader, "readSnapshot"> = stateReader(t.rpcUrl, deployments),
 ): () => Promise<TraderCandidate[]> {
-  const reader = stateReader(t.rpcUrl, deployments);
   const cache = new SnapshotCache();
   return async () => {
     const snapshot = await cache.get(() => reader.readSnapshot([]));
@@ -165,7 +165,10 @@ export function chainCandidates(
     if (canSize && (snapshot.portfolio.availableCapital <= 0n || dailyHeadroom <= 0n)) return [];
     const markets = tradableMarkets(snapshot);
     const candidates = await Promise.all(markets.map(async (m): Promise<TraderCandidate | undefined> => {
-      const market = toMarketState(m);
+      const base = toMarketState(m);
+      const market = adapter.currentFeeBps
+        ? { ...base, feeBps: await adapter.currentFeeBps(m.marketId) }
+        : base;
       const fair = await fairValueFor(
         sources,
         t.trading.fairValueBps,

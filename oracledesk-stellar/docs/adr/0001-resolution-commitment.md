@@ -261,6 +261,14 @@ If the source market's storage is archived or does not exist:
 - Golden vectors in `docs/market-metadata-vectors.json` include a market-linked example to verify schema stability.
 - Tests: `register_market_spec_valid`, `register_market_spec_rejects_circular_via_ordering`, `resolve_linked_yes/no/void`, `source_open_after_max_wait_voids_dependent`.
 
+The `ResolutionSpec` enum gains two **appended** variants —
+`CategoricalSigners` (tag 7, for n-outcome markets) and `Scalar` (tag 8, a
+price spec that resolves to a payout in basis points rather than an
+outcome). They are appended after the seven variants already fixed (including
+`HybridV2`): existing variants keep their tags, so every already-committed
+hash is unchanged, and each new rule lives in its own hash space. See
+[ADR 0005](0005-market-kind-storage-split.md).
+
 ## Liveness fallback
 
 A market whose spec is never revealed, whose committed feed is permanently

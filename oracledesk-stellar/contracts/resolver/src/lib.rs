@@ -8,7 +8,7 @@ extern crate std;
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, xdr::ToXdr, Address,
-    Bytes, BytesN, Env, Map, Symbol, Vec,
+    Bytes, BytesN, Env, Map, Vec,
 };
 
 // market-core is imported from its compiled wasm rather than as a normal
@@ -25,7 +25,9 @@ use soroban_sdk::{
 mod market_core {
     soroban_sdk::contractimport!(file = "market_core.wasm");
 }
-use market_core::Client as MarketCoreClient;
+use market_core::{Client as MarketCoreClient, MarketKind};
+
+type TwapOutcomeResult = ((i128, u32, u64, u64, Outcome), u32, u32);
 
 // ─── Cross-contract call helpers (#293 / ADR 0006) ───────────────────────────
 
@@ -98,9 +100,10 @@ fn to_core_outcome(o: &Outcome) -> market_core::Outcome {
 // them so existing `resolver::PriceConfig` etc. paths (and `scripts/spec-hash`)
 // keep working.
 pub use oracledesk_types::{
-    CommitteeRef, DisputableSignerConfig, Escalation, FallbackAuthority, HybridConfig,
-    HybridConfigV2, OracleAsset, Outcome, PriceConfig, PriceData, PriceDirection, ResolutionSpec,
-    ResolutionSpecV2, SignerConfig, WeightedKey, WeightedKeyConfig,
+    CatSignerConfig, CommitteeRef, DisputableSignerConfig, Escalation, FallbackAuthority,
+    HybridConfig, HybridConfigV2, OracleAsset, Outcome, PriceConfig, PriceData, PriceDirection,
+    ResolutionSpec, ResolutionSpecV2, ScalarPriceConfig, SignerConfig, WeightedKey,
+    WeightedKeyConfig,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -125,6 +128,12 @@ pub const MAX_WEIGHTED_SIGNERS: u32 = 32;
 /// (`max_sigs_per_call_budget`) shows this size stays far below the 400M
 /// instruction / 40 MiB transaction limits.
 pub const MAX_SIGS_PER_CALL: u32 = MAX_WEIGHTED_SIGNERS;
+// Outcome-count cap of a categorical market, mirroring market-core's
+// `MAX_MARKET_OUTCOMES`. Duplicated (not imported) because market-core is
+// consumed through `contractimport!`, which exposes no constants.
+pub const MAX_CAT_OUTCOMES: u32 = 8;
+// Basis-point denominator shared by scalar payouts and the categorical caps.
+pub const BPS: i128 = 10_000;
 /// Domain tag of the message weighted-key signers sign (20 bytes).
 const ATTEST_DOMAIN: &[u8] = b"oracledesk-attest-v1";
 /// Domain tag of the v2 attestation message (issue #326), which can carry
@@ -233,6 +242,8 @@ pub enum ExpiryMode {
     Unrevealed,
     Price,
     Signers,
+    // Scalar counterpart of `Price` (appended).
+    Scalar,
 }
 
 /// Maximum decimal places a [`ScaledPriceConfig`] threshold or a feed's
@@ -240,25 +251,25 @@ pub enum ExpiryMode {
 /// larger scale factor overflows on rescale (issue #26).
 pub const MAX_THRESHOLD_DECIMALS: u32 = 38;
 
-/// Decimal-explicit price rule (issue #26, goal 2). Unlike the legacy
-/// [`PriceConfig`] — re-exported here from `oracledesk-types`, whose
-/// `threshold` is in *feed-native units* and is compared to the raw feed
-/// price with no scaling, so every committed legacy hash and meaning is
-/// unchanged (ADR 0001) — this struct records
-/// `threshold_decimals`, and resolution rescales both the threshold and the
-/// feed price to `max(feed_decimals, threshold_decimals)` with checked
-/// arithmetic before comparing. A creator who means "$0.20" commits
-/// `threshold = 20`, `threshold_decimals = 2` instead of guessing the feed's
-/// scale.
-///
-/// `PriceConfig` and `SignerConfig` deliberately do **not** appear here:
-/// PR #176 made `contracts/oracledesk-types` their canonical home and this
-/// crate re-exports them (see the `pub use` at the top of this file), so a
-/// `resolution_hash` commitment never depends on which crate declared the
-/// type. [`ScaledPriceConfig`] stays resolver-local for now for the same
-/// reason ADR 0001 can state its append-only rule so precisely — see
-/// [`scaled_spec_hash`] for the commitment preimage and
-/// `docs/adr/0001-resolution-commitment.md`.
+// Decimal-explicit price rule (issue #26, goal 2). Unlike the legacy
+// [`PriceConfig`] — re-exported here from `oracledesk-types`, whose
+// `threshold` is in *feed-native units* and is compared to the raw feed
+// price with no scaling, so every committed legacy hash and meaning is
+// unchanged (ADR 0001) — this struct records
+// `threshold_decimals`, and resolution rescales both the threshold and the
+// feed price to `max(feed_decimals, threshold_decimals)` with checked
+// arithmetic before comparing. A creator who means "$0.20" commits
+// `threshold = 20`, `threshold_decimals = 2` instead of guessing the feed's
+// scale.
+//
+// `PriceConfig` and `SignerConfig` deliberately do **not** appear here:
+// PR #176 made `contracts/oracledesk-types` their canonical home and this
+// crate re-exports them (see the `pub use` at the top of this file), so a
+// `resolution_hash` commitment never depends on which crate declared the
+// type. [`ScaledPriceConfig`] stays resolver-local for now for the same
+// reason ADR 0001 can state its append-only rule so precisely — see
+// [`scaled_spec_hash`] for the commitment preimage and
+// `docs/adr/0001-resolution-commitment.md`.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScaledPriceConfig {
@@ -270,47 +281,47 @@ pub struct ScaledPriceConfig {
     pub max_staleness: u64,
 }
 
-/// Hard cap on the grid slots a TWAP resolution attempt reads (issue #27).
-/// Bounds the cross-contract `price(asset, ts)` calls the sampling loop may
-/// make, so a TWAP market stays inside Soroban's per-transaction CPU budget
-/// even when most records in the window are missing (the cap applies to
-/// *reads inspected*, not samples found — a window of absent records
-/// terminates after this many calls instead of walking the whole grid).
-///
-/// **Reasoned, not measured.** The issue asks for a value "chosen from
-/// measured CPU cost" via `env.cost_estimate()` against the registered
-/// wasm; that measurement is not executable in the environment this change
-/// landed in (the wasm-hash build gate fails before any test can run, so no
-/// cost number is recorded — see `docs/adr/0001-resolution-commitment.md`,
-/// "TWAP variant"). 32 is instead taken from the contract's own accepted
-/// ceilings: [`MAX_WEIGHTED_SIGNERS`] and [`MAX_COMMITTEE`] are both 32, and
-/// the weighted-keys path already verifies up to 32 ed25519 signatures in
-/// one call — a cost per item strictly above one bounded cross-contract
-/// price read — so a 32-sample TWAP cannot be more expensive than flows the
-/// protocol already accepts. Registration rejects `window / resolution()`
-/// above this cap outright (`register_twap_spec`), so a compliant feed
-/// never hits the resolve-time truncation; the cap only guards against a
-/// feed changing `resolution()` after the commitment.
+// Hard cap on the grid slots a TWAP resolution attempt reads (issue #27).
+// Bounds the cross-contract `price(asset, ts)` calls the sampling loop may
+// make, so a TWAP market stays inside Soroban's per-transaction CPU budget
+// even when most records in the window are missing (the cap applies to
+// *reads inspected*, not samples found — a window of absent records
+// terminates after this many calls instead of walking the whole grid).
+//
+// **Reasoned, not measured.** The issue asks for a value "chosen from
+// measured CPU cost" via `env.cost_estimate()` against the registered
+// wasm; that measurement is not executable in the environment this change
+// landed in (the wasm-hash build gate fails before any test can run, so no
+// cost number is recorded — see `docs/adr/0001-resolution-commitment.md`,
+// "TWAP variant"). 32 is instead taken from the contract's own accepted
+// ceilings: [`MAX_WEIGHTED_SIGNERS`] and [`MAX_COMMITTEE`] are both 32, and
+// the weighted-keys path already verifies up to 32 ed25519 signatures in
+// one call — a cost per item strictly above one bounded cross-contract
+// price read — so a 32-sample TWAP cannot be more expensive than flows the
+// protocol already accepts. Registration rejects `window / resolution()`
+// above this cap outright (`register_twap_spec`), so a compliant feed
+// never hits the resolve-time truncation; the cap only guards against a
+// feed changing `resolution()` after the commitment.
 pub const MAX_TWAP_SAMPLES: u32 = 32;
 
-/// Time-weighted-average price rule (issue #27). The market settles on the
-/// average of the feed's records over a window ending at `close_time`
-/// instead of a single print: a manipulated or anomalous close record can no
-/// longer decide the market on its own. Like the legacy [`PriceConfig`] (and
-/// unlike [`ScaledPriceConfig`], issue #26) the `threshold` is in
-/// feed-native units — the TWAP is a raw-price average — and the committed
-/// comparison applies to the floored average (see `twap_outcome` and ADR
-/// 0001). `min_samples`/`max_gap` encode how much of the window the feed
-/// must actually have filled: resolution is rejected (`StalePrice`) below
-/// `min_samples` present records or when any gap — window start to first
-/// sample, consecutive samples, or last sample to `close_time` — exceeds
-/// `max_gap`.
-///
-/// Same canonical-home note as [`ScaledPriceConfig`]: this is a
-/// resolver-local type committing through a domain-tagged preimage
-/// ([`twap_spec_hash`]) because PR #176 froze `oracledesk-types`'
-/// `ResolutionSpec` as the shared enum router and treasury consume; the
-/// append-into-types-crate follow-up is recorded in ADR 0001.
+// Time-weighted-average price rule (issue #27). The market settles on the
+// average of the feed's records over a window ending at `close_time`
+// instead of a single print: a manipulated or anomalous close record can no
+// longer decide the market on its own. Like the legacy [`PriceConfig`] (and
+// unlike [`ScaledPriceConfig`], issue #26) the `threshold` is in
+// feed-native units — the TWAP is a raw-price average — and the committed
+// comparison applies to the floored average (see `twap_outcome` and ADR
+// 0001). `min_samples`/`max_gap` encode how much of the window the feed
+// must actually have filled: resolution is rejected (`StalePrice`) below
+// `min_samples` present records or when any gap — window start to first
+// sample, consecutive samples, or last sample to `close_time` — exceeds
+// `max_gap`.
+//
+// Same canonical-home note as [`ScaledPriceConfig`]: this is a
+// resolver-local type committing through a domain-tagged preimage
+// ([`twap_spec_hash`]) because PR #176 froze `oracledesk-types`'
+// `ResolutionSpec` as the shared enum router and treasury consume; the
+// append-into-types-crate follow-up is recorded in ADR 0001.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TwapConfig {
@@ -485,6 +496,14 @@ pub struct PendingRotation {
     pub executable_at: u64,
 }
 
+// A categorical winner once `threshold` signers have attested the index.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CatProposal {
+    pub outcome_index: u32,
+    pub proposed_at: u64,
+}
+
 /// Evidence policy governing whether attestation evidence is required.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -561,16 +580,16 @@ pub fn spec_v2_hash(env: &Env, spec: &ResolutionSpecV2) -> BytesN<32> {
     env.crypto().sha256(&preimage).into()
 }
 
-/// Domain tag prepended to a [`ScaledPriceConfig`] before hashing (issue #26).
-/// Same disjointness argument as [`SPEC_DOMAIN`]: every legacy preimage is an
-/// `ScVal` XDR starting `00 00 00 10`, every V2 preimage starts with
-/// `oracledesk:resolution-spec`, and this tag starts `oracledesk:scaled-` —
-/// no preimage of one mode can be a preimage of another. Appending the tag
-/// to the bare struct XDR (rather than wrapping it in a `ResolutionSpec`
-/// variant) keeps `oracledesk-types` — the canonical, re-exported rule enum
-/// every sibling contract flows through — untouched, and therefore every
-/// already-committed `Price` / `Signers` / V2 `resolution_hash` byte-for-byte
-/// unchanged. See `docs/adr/0001-resolution-commitment.md`.
+// Domain tag prepended to a [`ScaledPriceConfig`] before hashing (issue #26).
+// Same disjointness argument as [`SPEC_DOMAIN`]: every legacy preimage is an
+// `ScVal` XDR starting `00 00 00 10`, every V2 preimage starts with
+// `oracledesk:resolution-spec`, and this tag starts `oracledesk:scaled-` —
+// no preimage of one mode can be a preimage of another. Appending the tag
+// to the bare struct XDR (rather than wrapping it in a `ResolutionSpec`
+// variant) keeps `oracledesk-types` — the canonical, re-exported rule enum
+// every sibling contract flows through — untouched, and therefore every
+// already-committed `Price` / `Signers` / V2 `resolution_hash` byte-for-byte
+// unchanged. See `docs/adr/0001-resolution-commitment.md`.
 pub const SCALED_SPEC_DOMAIN: &str = "oracledesk:scaled-price-spec";
 
 /// Hash a decimal-scaled price commitment is checked against:
@@ -687,19 +706,22 @@ pub enum Error {
     /// #149: a bounty can be reclaimed only once the market is final.
     BountyNotFinal = 49,
     // ── Cross-contract error range (ADR 0006, 1001..=1999) ──────────────────
-    MarketCoreMarketNotFound      = 1044,
-    MarketCoreNotFinal            = 1045,
-    MarketCoreMarketNotOpen       = 1046,
-    MarketCoreMarketClosed        = 1047,
+    MarketCoreMarketNotFound = 1044,
+    MarketCoreNotFinal = 1045,
+    MarketCoreMarketNotOpen = 1046,
+    MarketCoreMarketClosed = 1047,
     MarketCoreInsufficientLiquidity = 1048,
-    MarketCoreInsufficientShares  = 1049,
-    MarketCoreAlreadyClaimed      = 1050,
-    MarketCoreNothingToRedeem     = 1051,
-    MarketCoreInvalidAmount       = 1052,
-    MarketCoreOverflow            = 1053,
-    MarketCoreSlippageExceeded    = 1054,
-    MarketCoreCallFailed          = 1055,
-    RegistryCallFailed            = 1056,
+    MarketCoreInsufficientShares = 1049,
+    MarketCoreAlreadyClaimed = 1050,
+    MarketCoreNothingToRedeem = 1051,
+    MarketCoreInvalidAmount = 1052,
+    MarketCoreOverflow = 1053,
+    MarketCoreSlippageExceeded = 1054,
+    MarketCoreCallFailed = 1055,
+    RegistryCallFailed = 1056,
+
+    // `outcome_index` is not a valid outcome of this categorical market.
+    InvalidOutcomeIndex = 50,
 }
 
 #[contracttype]
@@ -795,6 +817,18 @@ pub enum DataKey {
     TwapSamples(u64),
     /// #321: the grid record and feed decimals pinned for a scaled market.
     ScaledSnapshot(u64),
+
+    // appended (new variants only ever go at the end — the XDR tag is the
+    // variant position)
+    // Registered `CatSignerConfig` of a categorical market.
+    CatSigners(u64),
+    // A signer's attestation of one categorical outcome index.
+    CatAttestation(u64, u32, Address),
+    // Attestation count for (market, outcome index).
+    CatCount(u64, u32),
+    CatProposal(u64),
+    // Registered `ScalarPriceConfig` of a scalar market.
+    Scalar(u64),
 }
 
 /// #297: A committee member set snapshotted at a specific epoch. Loaded from
@@ -1035,6 +1069,38 @@ pub struct MarketExpired {
     pub mode: ExpiryMode,
 }
 
+// Categorical counterpart of `ResolutionProposed`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CatResolutionProposed {
+    #[topic]
+    pub market_id: u64,
+    pub outcome_index: u32,
+    pub proposed_at: u64,
+}
+
+// Categorical counterpart of `ResolutionFinalized`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CatResolutionFinalized {
+    #[topic]
+    pub market_id: u64,
+    pub outcome_index: u32,
+    pub finalized_at: u64,
+}
+
+// Scalar counterpart of `PriceResolution`: the settled market carries a
+// fractional LONG payout instead of a side.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScalarPriceResolution {
+    #[topic]
+    pub market_id: u64,
+    pub price: i128,
+    pub price_timestamp: u64,
+    pub payout_long_bps: u32,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommitteeCreated {
@@ -1206,9 +1272,11 @@ impl Resolver {
 
     pub fn rule_kind(env: Env, market_id: u64) -> Option<RuleKind> {
         let storage = env.storage().persistent();
-        if storage.has(&DataKey::Price(market_id)) {
+        if storage.has(&DataKey::Price(market_id)) || storage.has(&DataKey::Scalar(market_id)) {
             Some(RuleKind::Price)
-        } else if storage.has(&DataKey::Signers(market_id)) {
+        } else if storage.has(&DataKey::Signers(market_id))
+            || storage.has(&DataKey::CatSigners(market_id))
+        {
             Some(RuleKind::Signers)
         } else if storage.has(&DataKey::WeightedKeys(market_id)) {
             Some(RuleKind::WeightedKeys)
@@ -1314,16 +1382,16 @@ impl Resolver {
         Self::reveal(&env, market_id, &rule, &legacy_spec_hash(&env, &rule))
     }
 
-    /// Reveals a decimal-explicit price rule committed to as
-    /// `sha256(SCALED_SPEC_DOMAIN || XDR(ScaledPriceConfig))` (issue #26).
-    /// Same commit/reveal flow as [`register_price_spec`];
-    /// `threshold_decimals` above [`MAX_THRESHOLD_DECIMALS`] is
-    /// `InvalidConfig` (no `i128` scale factor exists that large). The
-    /// preimage is its own domain-tagged space rather than a
-    /// `ResolutionSpec` variant because PR #176 moved that enum to
-    /// `oracledesk-types` (edited only via maintainer follow-up; see ADR
-    /// 0001) — every existing `Price` / `Signers` / V2 commitment stays
-    /// byte-for-byte valid either way.
+    // Reveals a decimal-explicit price rule committed to as
+    // `sha256(SCALED_SPEC_DOMAIN || XDR(ScaledPriceConfig))` (issue #26).
+    // Same commit/reveal flow as [`register_price_spec`];
+    // `threshold_decimals` above [`MAX_THRESHOLD_DECIMALS`] is
+    // `InvalidConfig` (no `i128` scale factor exists that large). The
+    // preimage is its own domain-tagged space rather than a
+    // `ResolutionSpec` variant because PR #176 moved that enum to
+    // `oracledesk-types` (edited only via maintainer follow-up; see ADR
+    // 0001) — every existing `Price` / `Signers` / V2 commitment stays
+    // byte-for-byte valid either way.
     pub fn register_scaled_price_spec(
         env: Env,
         market_id: u64,
@@ -1331,29 +1399,31 @@ impl Resolver {
     ) -> Result<(), Error> {
         Self::assert_unconfigured(&env, market_id)?;
         Self::validate_scaled_rule(&spec)?;
-        let close_time = Self::assert_matches_commitment(&env, market_id, &scaled_spec_hash(&env, &spec))?;
+        let close_time =
+            Self::assert_matches_commitment(&env, market_id, &scaled_spec_hash(&env, &spec))?;
         Self::store_scaled_rule(&env, market_id, &spec, close_time);
         Self::bump_market_entries(&env, market_id, close_time);
         Ok(())
     }
 
-    /// Reveals a time-weighted-average price rule committed to as
-    /// `sha256(TWAP_SPEC_DOMAIN || XDR(TwapConfig))` (issue #27). Same
-    /// commit/reveal flow as [`register_scaled_price_spec`], with two
-    /// differences. First, the static validation
-    /// ([`validate_twap_rule`]): `window > 0`, `min_samples >= 2`,
-    /// `max_gap` in `(0, window]`, `threshold >= 0`. Second, feasibility is
-    /// checked *against the live feed*: the grid period only exists
-    /// on-chain, so registration calls `resolution()` on the configured
-    /// reflector and rejects `window / resolution > MAX_TWAP_SAMPLES` or
-    /// `min_samples > window / resolution` with `InvalidConfig`. This makes
-    /// the reflector required reachable at registration (a trapping feed
-    /// gives `PriceUnavailable`) — deliberate: an unresolvable TWAP market
-    /// is caught at reveal time, not at close.
+    // Reveals a time-weighted-average price rule committed to as
+    // `sha256(TWAP_SPEC_DOMAIN || XDR(TwapConfig))` (issue #27). Same
+    // commit/reveal flow as [`register_scaled_price_spec`], with two
+    // differences. First, the static validation
+    // ([`validate_twap_rule`]): `window > 0`, `min_samples >= 2`,
+    // `max_gap` in `(0, window]`, `threshold >= 0`. Second, feasibility is
+    // checked *against the live feed*: the grid period only exists
+    // on-chain, so registration calls `resolution()` on the configured
+    // reflector and rejects `window / resolution > MAX_TWAP_SAMPLES` or
+    // `min_samples > window / resolution` with `InvalidConfig`. This makes
+    // the reflector required reachable at registration (a trapping feed
+    // gives `PriceUnavailable`) — deliberate: an unresolvable TWAP market
+    // is caught at reveal time, not at close.
     pub fn register_twap_spec(env: Env, market_id: u64, spec: TwapConfig) -> Result<(), Error> {
         Self::assert_unconfigured(&env, market_id)?;
         let resolution = Self::validate_twap_rule(&env, &spec)?;
-        let close_time = Self::assert_matches_commitment(&env, market_id, &twap_spec_hash(&env, &spec))?;
+        let close_time =
+            Self::assert_matches_commitment(&env, market_id, &twap_spec_hash(&env, &spec))?;
         Self::store_twap_rule(&env, market_id, &spec, close_time);
         // #321: pin the grid read for the feasibility check, so a later
         // `resolution()` change cannot move which slots count.
@@ -1390,6 +1460,32 @@ impl Resolver {
         Self::reveal(&env, market_id, &rule, &legacy_spec_hash(&env, &rule))
     }
 
+    // See `register_price_spec` — same commit/reveal rule, categorical
+    // outcome-index committee. Only meaningful for markets whose
+    // `resolution_hash` commits to `ResolutionSpec::CategoricalSigners` with
+    // this exact `outcome_count`; the reveal target's `resolution_hash` is
+    // read from whichever market kind owns the id.
+    pub fn register_cat_signer_spec(
+        env: Env,
+        market_id: u64,
+        spec: CatSignerConfig,
+    ) -> Result<(), Error> {
+        let rule = ResolutionSpec::CategoricalSigners(spec);
+        Self::reveal(&env, market_id, &rule, &legacy_spec_hash(&env, &rule))
+    }
+
+    // See `register_price_spec` — same commit/reveal rule, scalar mode:
+    // the market settles fractionally from the feed price clamped into
+    // `[lower, upper]` (see `resolve_scalar_price`).
+    pub fn register_scalar_spec(
+        env: Env,
+        market_id: u64,
+        spec: ScalarPriceConfig,
+    ) -> Result<(), Error> {
+        let rule = ResolutionSpec::Scalar(spec);
+        Self::reveal(&env, market_id, &rule, &legacy_spec_hash(&env, &rule))
+    }
+
     /// Reveals a rule committed to through a [`ResolutionSpecV2`] envelope.
     /// The envelope must name this network and this resolver's market-core
     /// (`DomainMismatch`), use a non-zero salt and the current `version`
@@ -1417,7 +1513,8 @@ impl Resolver {
         Self::assert_unconfigured(&env, market_id)?;
         Self::validate_committee_ref(&env, &spec)?;
         let rule = ResolutionSpec::Committee(spec);
-        let close_time = Self::assert_matches_commitment(&env, market_id, &legacy_spec_hash(&env, &rule))?;
+        let close_time =
+            Self::assert_matches_commitment(&env, market_id, &legacy_spec_hash(&env, &rule))?;
         Self::store_rule(&env, market_id, &rule, close_time);
         Ok(())
     }
@@ -1792,11 +1889,21 @@ impl Resolver {
         }
         Self::assert_not_disputed(&env, market_id)?;
         let storage = env.storage().persistent();
-        let Some(proposal) = Self::load_proposal(&env, market_id) else {
-            return Err(Error::NoProposal);
-        };
-        let dispute_window = Self::signer_authority(&env, market_id)?.dispute_window();
-        if env.ledger().timestamp() >= proposal.proposed_at.saturating_add(dispute_window) {
+        let (proposed_at, dispute_window) =
+            if let Some(proposal) = Self::load_proposal(&env, market_id) {
+                (
+                    proposal.proposed_at,
+                    Self::signer_authority(&env, market_id)?.dispute_window(),
+                )
+            } else if let Some(proposal) =
+                storage.get::<_, CatProposal>(&DataKey::CatProposal(market_id))
+            {
+                let config: CatSignerConfig = Self::load(&env, DataKey::CatSigners(market_id))?;
+                (proposal.proposed_at, config.dispute_window)
+            } else {
+                return Err(Error::NoProposal);
+            };
+        if env.ledger().timestamp() >= proposed_at.saturating_add(dispute_window) {
             return Err(Error::DisputeWindowClosed);
         }
         let close_time = Self::market_close_time(&env, market_id)?;
@@ -1928,7 +2035,8 @@ impl Resolver {
             (cfg, false)
         } else if let Ok(hybrid) = Self::load::<HybridConfig>(&env, DataKey::Hybrid(market_id)) {
             (hybrid.price, true)
-        } else if let Ok(hybrid) = Self::load::<HybridConfigV2>(&env, DataKey::HybridV2(market_id)) {
+        } else if let Ok(hybrid) = Self::load::<HybridConfigV2>(&env, DataKey::HybridV2(market_id))
+        {
             (hybrid.price, true)
         } else {
             return Err(Error::WrongMode);
@@ -1982,50 +2090,50 @@ impl Resolver {
         Err(Error::WrongMode)
     }
 
-    /// Samples the committed feed at every `resolution()`-aligned timestamp
-    /// in `(close_time - window, close_time]` and computes the floored,
-    /// time-weighted average with checked `i128` arithmetic. Returns
-    /// `(twap, samples, first_ts, last_ts, outcome)`.
-    ///
-    /// Sampling details (issue #27):
-    /// - Grid alignment reuses the #26 machinery: the newest queried
-    ///   timestamp is `close_time - close_time % resolution()`, walked down
-    ///   in `resolution()` steps while it stays inside the window.
-    /// - Missing records (`None`) are skipped, not fatal; a trapping feed
-    ///   or a failing `price` call is `PriceUnavailable`; `resolution()` of
-    ///   0 is a broken feed (`InvalidPrice`, it would divide by zero).
-    /// - The loop is capped at [`MAX_TWAP_SAMPLES`] *reads inspected* (not
-    ///   samples found), so a window of absent records terminates bounded
-    ///   and then fails the `min_samples`/gap checks below.
-    /// - Records are kept keyed by their returned `timestamp`, duplicates
-    ///   (a feed answering with the same record for several queries) are
-    ///   counted once, and records outside the window or newer than
-    ///   `close_time` are ignored / rejected like `validate_price` does.
-    /// - Weights: each sample is weighted by the time until the next
-    ///   sample; the newest sample is weighted `close_time - last_ts + 1`
-    ///   so the closing second is included, the convention picked in ADR
-    ///   0001 and applied consistently on both the numerator and the
-    ///   denominator.
-    /// - Any sample price `<= 0` is `InvalidPrice` (same rule as #26);
-    ///   any `checked_mul`/`checked_add` overflow is `InvalidPrice`.
-    /// - Floor division: the `AtOrAbove`/`AtOrBelow` comparison of
-    ///   `compare_price` applies to the floored average.
-    ///
-    /// Issue #321: the walk is split into fetch and compute. Each slot's
-    /// answer comes from the market's stored samples (`snapshot_twap_samples`)
-    /// when present and from a live `price` read otherwise, and is fed in the
-    /// same newest-to-oldest order to the shared [`twap_fold_slot`] /
-    /// [`twap_finish`] steps that [`twap_from_slots`] also uses, so any split
-    /// between stored and live slots yields exactly the full-live-read result.
-    /// The grid period is the one pinned in `TwapGrid` when present; markets
-    /// revealed before the pin existed fall back to the live `resolution()`.
-    /// Returns the computation plus `(stored_slots, live_slots)`.
+    // Samples the committed feed at every `resolution()`-aligned timestamp
+    // in `(close_time - window, close_time]` and computes the floored,
+    // time-weighted average with checked `i128` arithmetic. Returns
+    // `(twap, samples, first_ts, last_ts, outcome)`.
+    //
+    // Sampling details (issue #27):
+    // - Grid alignment reuses the #26 machinery: the newest queried
+    //   timestamp is `close_time - close_time % resolution()`, walked down
+    //   in `resolution()` steps while it stays inside the window.
+    // - Missing records (`None`) are skipped, not fatal; a trapping feed
+    //   or a failing `price` call is `PriceUnavailable`; `resolution()` of
+    //   0 is a broken feed (`InvalidPrice`, it would divide by zero).
+    // - The loop is capped at [`MAX_TWAP_SAMPLES`] *reads inspected* (not
+    //   samples found), so a window of absent records terminates bounded
+    //   and then fails the `min_samples`/gap checks below.
+    // - Records are kept keyed by their returned `timestamp`, duplicates
+    //   (a feed answering with the same record for several queries) are
+    //   counted once, and records outside the window or newer than
+    //   `close_time` are ignored / rejected like `validate_price` does.
+    // - Weights: each sample is weighted by the time until the next
+    //   sample; the newest sample is weighted `close_time - last_ts + 1`
+    //   so the closing second is included, the convention picked in ADR
+    //   0001 and applied consistently on both the numerator and the
+    //   denominator.
+    // - Any sample price `<= 0` is `InvalidPrice` (same rule as #26);
+    //   any `checked_mul`/`checked_add` overflow is `InvalidPrice`.
+    // - Floor division: the `AtOrAbove`/`AtOrBelow` comparison of
+    //   `compare_price` applies to the floored average.
+    //
+    // Issue #321: the walk is split into fetch and compute. Each slot's
+    // answer comes from the market's stored samples (`snapshot_twap_samples`)
+    // when present and from a live `price` read otherwise, and is fed in the
+    // same newest-to-oldest order to the shared [`twap_fold_slot`] /
+    // [`twap_finish`] steps that [`twap_from_slots`] also uses, so any split
+    // between stored and live slots yields exactly the full-live-read result.
+    // The grid period is the one pinned in `TwapGrid` when present; markets
+    // revealed before the pin existed fall back to the live `resolution()`.
+    // Returns the computation plus `(stored_slots, live_slots)`.
     fn twap_outcome(
         env: &Env,
         market_id: u64,
         config: &TwapConfig,
         close_time: u64,
-    ) -> Result<((i128, u32, u64, u64, Outcome), u32, u32), Error> {
+    ) -> Result<TwapOutcomeResult, Error> {
         let client = ReflectorPriceClient::new(env, &config.reflector);
         let res = Self::twap_resolution(env, market_id, config)?;
         let start = close_time.saturating_sub(config.window);
@@ -2207,28 +2315,28 @@ impl Resolver {
         Ok((twap, count, first_ts, last_ts, outcome))
     }
 
-    /// Permissionless TWAP sample snapshot (issue #321). Records the answers
-    /// of up to `min(max_reads, MAX_TWAP_SNAPSHOT_READS)` not-yet-stored grid
-    /// slots whose timestamp has already passed, so a TWAP market still
-    /// resolves after the feed's bounded history has aged its oldest records
-    /// out. `caller` only authorizes being recorded as the snapshotter.
-    ///
-    /// - Allowed before close for slots already in the past: their answer is
-    ///   final.
-    /// - Slots are read oldest first, because the oldest records age out of
-    ///   the feed first.
-    /// - A record is validated as resolution would (`price > 0` else
-    ///   `InvalidPrice`, `timestamp <= close_time` else `StalePrice`) and must
-    ///   not be newer than its slot query (`StalePrice`); an invalid record
-    ///   aborts the call and is never stored.
-    /// - "No record" is stored as `Missing` only once `slot_ts <= now - res`,
-    ///   so a record that is about to be published is not frozen as absent.
-    /// - Markets revealed before the grid pin existed freeze the live
-    ///   `resolution()` into `TwapGrid` on the first call.
-    ///
-    /// Storing the correct answer early cannot change the outcome (the
-    /// computation is identical either way), so the entrypoint cannot be used
-    /// to grief. Returns the number of slots stored by this call.
+    // Permissionless TWAP sample snapshot (issue #321). Records the answers
+    // of up to `min(max_reads, MAX_TWAP_SNAPSHOT_READS)` not-yet-stored grid
+    // slots whose timestamp has already passed, so a TWAP market still
+    // resolves after the feed's bounded history has aged its oldest records
+    // out. `caller` only authorizes being recorded as the snapshotter.
+    //
+    // - Allowed before close for slots already in the past: their answer is
+    //   final.
+    // - Slots are read oldest first, because the oldest records age out of
+    //   the feed first.
+    // - A record is validated as resolution would (`price > 0` else
+    //   `InvalidPrice`, `timestamp <= close_time` else `StalePrice`) and must
+    //   not be newer than its slot query (`StalePrice`); an invalid record
+    //   aborts the call and is never stored.
+    // - "No record" is stored as `Missing` only once `slot_ts <= now - res`,
+    //   so a record that is about to be published is not frozen as absent.
+    // - Markets revealed before the grid pin existed freeze the live
+    //   `resolution()` into `TwapGrid` on the first call.
+    //
+    // Storing the correct answer early cannot change the outcome (the
+    // computation is identical either way), so the entrypoint cannot be used
+    // to grief. Returns the number of slots stored by this call.
     pub fn snapshot_twap_samples(
         env: Env,
         market_id: u64,
@@ -2372,22 +2480,22 @@ impl Resolver {
             samples,
             first_ts,
             last_ts,
-            outcome: outcome.clone(),
+            outcome,
         }
         .publish(env);
         Ok(outcome)
     }
 
-    /// The live-read outcome of a [`ScaledPriceConfig`] rule: grid-aligned
-    /// feed read, the feed's `decimals()`, and both sides rescaled to
-    /// `max(feed_decimals, threshold_decimals)`. Returns the outcome, the raw
-    /// record, the feed's decimals and the rescaled threshold (for
-    /// [`PriceResolutionScaled`]).
-    ///
-    /// Issue #321: a [`ScaledSnapshot`] pinned by `snapshot_price` takes
-    /// precedence (re-validated against `max_staleness`, no oracle call), so
-    /// neither the feed forgetting the record nor a later `decimals()` change
-    /// can alter the comparison. The trailing flag reports snapshot use.
+    // The live-read outcome of a [`ScaledPriceConfig`] rule: grid-aligned
+    // feed read, the feed's `decimals()`, and both sides rescaled to
+    // `max(feed_decimals, threshold_decimals)`. Returns the outcome, the raw
+    // record, the feed's decimals and the rescaled threshold (for
+    // [`PriceResolutionScaled`]).
+    //
+    // Issue #321: a [`ScaledSnapshot`] pinned by `snapshot_price` takes
+    // precedence (re-validated against `max_staleness`, no oracle call), so
+    // neither the feed forgetting the record nor a later `decimals()` change
+    // can alter the comparison. The trailing flag reports snapshot use.
     fn scaled_price_outcome(
         env: &Env,
         market_id: u64,
@@ -2520,31 +2628,31 @@ impl Resolver {
             feed_decimals,
             threshold_scaled,
             lookup_timestamp: data.timestamp,
-            outcome: outcome.clone(),
+            outcome,
         }
         .publish(env);
         Ok(outcome)
     }
 
-    /// Pins the committed feed's price for `close_time` in resolver storage,
-    /// so `resolve_price` still works after the oracle's bounded history has
-    /// aged that record out (SEP-40 `price(asset, timestamp)` returns `None`
-    /// outside the retained window). Permissionless: `caller` only authorizes
-    /// being recorded as `taken_by`.
-    ///
-    /// Callable any time after `close_time` while the market is unresolved,
-    /// but in practice it must run within the oracle's retention window (see
-    /// `docs/architecture.md`, "Oracle history retention"). The first valid
-    /// snapshot wins (`SnapshotExists` afterwards): for a fixed
-    /// `(asset, close_time)` the answer is deterministic, and freezing it
-    /// deliberately prefers determinism over an oracle later rewriting
-    /// history. A price `resolve_price` would reject is never stored.
-    ///
-    /// Issue #321: `PriceScaled` markets are supported too. Their snapshot
-    /// ([`ScaledSnapshot`], under its own key) pins the grid record *and* the
-    /// feed's `decimals()` read in the same call, so a later decimals change
-    /// cannot alter the rescaled comparison. TWAP markets are still
-    /// `WrongMode`: use `snapshot_twap_samples`.
+    // Pins the committed feed's price for `close_time` in resolver storage,
+    // so `resolve_price` still works after the oracle's bounded history has
+    // aged that record out (SEP-40 `price(asset, timestamp)` returns `None`
+    // outside the retained window). Permissionless: `caller` only authorizes
+    // being recorded as `taken_by`.
+    //
+    // Callable any time after `close_time` while the market is unresolved,
+    // but in practice it must run within the oracle's retention window (see
+    // `docs/architecture.md`, "Oracle history retention"). The first valid
+    // snapshot wins (`SnapshotExists` afterwards): for a fixed
+    // `(asset, close_time)` the answer is deterministic, and freezing it
+    // deliberately prefers determinism over an oracle later rewriting
+    // history. A price `resolve_price` would reject is never stored.
+    //
+    // Issue #321: `PriceScaled` markets are supported too. Their snapshot
+    // ([`ScaledSnapshot`], under its own key) pins the grid record *and* the
+    // feed's `decimals()` read in the same call, so a later decimals change
+    // cannot alter the rescaled comparison. TWAP markets are still
+    // `WrongMode`: use `snapshot_twap_samples`.
     pub fn snapshot_price(env: Env, market_id: u64, caller: Address) -> Result<PriceData, Error> {
         caller.require_auth();
         if let Some(scaled) = env
@@ -2659,14 +2767,38 @@ impl Resolver {
         Ok(data)
     }
 
+    // Resolves a scalar market from its Reflector feed. The reading is
+    // clamped into the committed `[lower, upper]` range and settled as the
+    // fractional LONG payout `(clamped - lower) / (upper - lower)` in bps
+    // (SHORT pays the complement). Returns the payout.
+    pub fn resolve_scalar_price(env: Env, market_id: u64) -> Result<u32, Error> {
+        let config: ScalarPriceConfig = Self::load(&env, DataKey::Scalar(market_id))?;
+        let market_core: Address = Self::instance_get(&env, DataKey::MarketCore)?;
+        let core = MarketCoreClient::new(&env, &market_core);
+        let market = core_call(core.try_get_market(&market_id))?;
+        if env.ledger().timestamp() < market.close_time {
+            return Err(Error::MarketNotClosed);
+        }
+        if Self::resolution_state(&env, market_id).is_terminal() {
+            return Err(Error::AlreadyFinalized);
+        }
+        let (payout, data) = Self::try_scalar_payout(&env, &config, market.close_time)?;
+        Self::settle_scalar(
+            &env,
+            &market_core,
+            market_id,
+            payout,
+            &data,
+            market.close_time,
+        )?;
+        Ok(payout)
+    }
+
     /// When `expire_market` becomes callable for `market_id`: `close_time` plus
     /// [`RESOLUTION_GRACE_SECS`]. Needs only market-core's `close_time`, so it
     /// is known before (and without) a spec reveal.
     pub fn resolution_deadline(env: Env, market_id: u64) -> Result<u64, Error> {
-        let market_core: Address = Self::instance_get(&env, DataKey::MarketCore)?;
-        let market =
-            core_call(MarketCoreClient::new(&env, &market_core).try_get_market(&market_id))?;
-        Ok(Self::deadline(&market))
+        Self::market_deadline(&env, market_id)
     }
 
     /// Permissionless liveness fallback: once `resolution_deadline` has passed,
@@ -2676,8 +2808,8 @@ impl Resolver {
     /// Resolution is preferred over voiding. A price market whose feed is
     /// valid right now is *resolved* instead (so a stalled caller can never
     /// force a void on a resolvable market), and a market with a pending
-    /// signer proposal is refused with `ResolutionAvailable` until
-    /// `finalize_signers` settles it.
+    // signer or categorical proposal is refused with `ResolutionAvailable`
+    // until it is finalized.
     pub fn expire_market(env: Env, market_id: u64) -> Result<(), Error> {
         Self::assert_not_disputed(&env, market_id)?;
         if Self::resolution_state(&env, market_id).is_terminal() {
@@ -2685,8 +2817,8 @@ impl Resolver {
         }
         let market_core: Address = Self::instance_get(&env, DataKey::MarketCore)?;
         let core = MarketCoreClient::new(&env, &market_core);
-        let market = core_call(core.try_get_market(&market_id))?;
-        let deadline = Self::deadline(&market);
+        let close_time = Self::market_close_time(&env, market_id)?;
+        let deadline = close_time.saturating_add(RESOLUTION_GRACE_SECS);
         if env.ledger().timestamp() < deadline {
             return Err(Error::DeadlineNotReached);
         }
@@ -2716,7 +2848,7 @@ impl Resolver {
                     }
                 } else {
                     let config: PriceConfig = Self::load(&env, DataKey::Price(market_id))?;
-                    match Self::price_outcome(&env, market_id, &config, market.close_time) {
+                    match Self::price_outcome(&env, market_id, &config, close_time) {
                         Ok((outcome, data, from_snapshot)) => {
                             Self::settle_price(
                                 &env,
@@ -2737,18 +2869,41 @@ impl Resolver {
                     }
                 }
             }
-            ExpiryMode::Signers if Self::has_valid_proposal(&env, market_id)? => {
+            ExpiryMode::Signers
+                if Self::has_valid_proposal(&env, market_id)?
+                    || Self::has_valid_cat_proposal(&env, market_id)? =>
+            {
                 return Err(Error::ResolutionAvailable);
+            }
+            ExpiryMode::Scalar => {
+                let config: ScalarPriceConfig = Self::load(&env, DataKey::Scalar(market_id))?;
+                match Self::try_scalar_payout(&env, &config, close_time) {
+                    Ok((payout, data)) => {
+                        Self::settle_scalar(
+                            &env,
+                            &market_core,
+                            market_id,
+                            payout,
+                            &data,
+                            close_time,
+                        )?;
+                        return Ok(());
+                    }
+                    // A broken feed (missing, stale or non-positive) lets the
+                    // market expire; any other error is a real fault.
+                    Err(Error::PriceUnavailable | Error::StalePrice | Error::InvalidPrice) => {}
+                    Err(other) => return Err(other),
+                }
             }
             ExpiryMode::Signers | ExpiryMode::Unrevealed => {}
         }
 
         core_call(core.try_void_market(&market_id))?;
         Self::set_state(&env, market_id, ResolutionState::Expired);
-        Self::bump_market_entries(&env, market_id, market.close_time);
+        Self::bump_market_entries(&env, market_id, close_time);
         MarketExpired {
             market_id,
-            close_time: market.close_time,
+            close_time,
             deadline,
             mode,
         }
@@ -2756,20 +2911,20 @@ impl Resolver {
         Ok(())
     }
 
-    /// Records `signer`'s vote for `outcome` (allowed only once `close_time`
-    /// has passed). `Invalid` claims the question is unanswerable; an
-    /// `Invalid` proposal finalizes by voiding the market.
-    ///
-    /// Split votes: every outcome, `Invalid` included, has its own counter,
-    /// and a signer is deduplicated per `(outcome, signer)`, so one signer may
-    /// attest several outcomes (existing behaviour, extended to `Invalid`).
-    /// The first outcome to reach threshold becomes the proposal and later
-    /// `Yes`/`No` quorums never move it. The one exception: `Invalid` reaching
-    /// threshold replaces a pending `Yes`/`No` proposal and restarts the
-    /// dispute window, because a quorum saying the question cannot be
-    /// answered outranks an answer to it. An `Invalid` proposal is never
-    /// replaced. (Requiring `Invalid` to beat every other count is a possible
-    /// follow-up.)
+    // Records `signer`'s vote for `outcome` (allowed only once `close_time`
+    // has passed). `Invalid` claims the question is unanswerable; an
+    // `Invalid` proposal finalizes by voiding the market.
+    //
+    // Split votes: every outcome, `Invalid` included, has its own counter,
+    // and a signer is deduplicated per `(outcome, signer)`, so one signer may
+    // attest several outcomes (existing behaviour, extended to `Invalid`).
+    // The first outcome to reach threshold becomes the proposal and later
+    // `Yes`/`No` quorums never move it. The one exception: `Invalid` reaching
+    // threshold replaces a pending `Yes`/`No` proposal and restarts the
+    // dispute window, because a quorum saying the question cannot be
+    // answered outranks an answer to it. An `Invalid` proposal is never
+    // replaced. (Requiring `Invalid` to beat every other count is a possible
+    // follow-up.)
     pub fn attest(
         env: Env,
         market_id: u64,
@@ -2825,18 +2980,18 @@ impl Resolver {
         )
     }
 
-    /// Version 2 of [`Resolver::submit_signatures`] (issue #326): the signed
-    /// message is built by `attestation_message_v2`, whose outcome byte can
-    /// encode [`AttestedOutcome::Invalid`], so a weighted committee can void a
-    /// market whose question turned out to be unanswerable.
-    ///
-    /// Same preconditions as v1. A key signs at most once per round across
-    /// every outcome *and* both message versions (no equivocation); v1 and v2
-    /// signatures for the same Yes/No outcome in one round add up. An
-    /// `Invalid` weight crossing the threshold displaces a pending Yes/No
-    /// proposal once, the same rule address-based signers follow. A v1
-    /// signature submitted here (or a v2 one to `submit_signatures`) fails
-    /// verification and aborts the batch, so pre-verify off-chain.
+    // Version 2 of [`Resolver::submit_signatures`] (issue #326): the signed
+    // message is built by `attestation_message_v2`, whose outcome byte can
+    // encode [`AttestedOutcome::Invalid`], so a weighted committee can void a
+    // market whose question turned out to be unanswerable.
+    //
+    // Same preconditions as v1. A key signs at most once per round across
+    // every outcome *and* both message versions (no equivocation); v1 and v2
+    // signatures for the same Yes/No outcome in one round add up. An
+    // `Invalid` weight crossing the threshold displaces a pending Yes/No
+    // proposal once, the same rule address-based signers follow. A v1
+    // signature submitted here (or a v2 one to `submit_signatures`) fails
+    // verification and aborts the batch, so pre-verify off-chain.
     pub fn submit_signatures_v2(
         env: Env,
         market_id: u64,
@@ -2977,15 +3132,15 @@ impl Resolver {
         Ok(())
     }
 
-    /// Read-only membership view (issue #322): the role `who` (or any of its
-    /// Ed25519 `keys`, for weighted-key markets) has in resolving
-    /// `market_id`. Checks `SignerConfig.signers` for Signers, Disputable and
-    /// the hybrid signer fallback, the bound committee epoch's members for
-    /// committee markets (the would-be pin before the first attestation), and
-    /// the weighted key set for weighted markets. Membership wins over the
-    /// guardian role; the resolver admin is otherwise `Guardian`. At most
-    /// `MAX_WEIGHTED_SIGNERS` keys are inspected. Writes nothing, including
-    /// TTL bumps.
+    // Read-only membership view (issue #322): the role `who` (or any of its
+    // Ed25519 `keys`, for weighted-key markets) has in resolving
+    // `market_id`. Checks `SignerConfig.signers` for Signers, Disputable and
+    // the hybrid signer fallback, the bound committee epoch's members for
+    // committee markets (the would-be pin before the first attestation), and
+    // the weighted key set for weighted markets. Membership wins over the
+    // guardian role; the resolver admin is otherwise `Guardian`. At most
+    // `MAX_WEIGHTED_SIGNERS` keys are inspected. Writes nothing, including
+    // TTL bumps.
     pub fn resolution_role(
         env: Env,
         market_id: u64,
@@ -3078,7 +3233,11 @@ impl Resolver {
         Self::assert_not_disputed(&env, market_id)?;
         let authority = Self::signer_authority(&env, market_id)?;
         let proposal = Self::load_proposal(&env, market_id).ok_or(Error::NoProposal)?;
-        if env.ledger().timestamp() < proposal.proposed_at.saturating_add(authority.dispute_window()) {
+        if env.ledger().timestamp()
+            < proposal
+                .proposed_at
+                .saturating_add(authority.dispute_window())
+        {
             return Err(Error::DisputeWindowOpen);
         }
         if !Self::has_quorum(&env, &authority, market_id, proposal.outcome) {
@@ -3121,15 +3280,109 @@ impl Resolver {
         Ok(proposal.outcome)
     }
 
-    /// Challenges the current proposal of a `SignersDisputable` market while
-    /// its dispute window is still open (strictly before `proposed_at +
-    /// dispute_window`, the instant `finalize_signers` becomes callable). The
-    /// disputer escrows `dispute_bond` of the collateral token, which freezes
-    /// finalization until the escalation authority rules or
-    /// `escalation_timeout` lapses. `alternative` is the outcome the disputer
-    /// claims is correct (`None`: the market is invalid); it only informs the
-    /// ruling and must differ from the proposal (so `None` is rejected for an
-    /// `Invalid` proposal). The disputer may also be a proposing signer.
+    // Categorical counterpart of `attest`: `signer` attests that
+    // `outcome_index` is the winner. `outcome_index` must be below the
+    // `outcome_count` the market's commitment fixed. Once `threshold`
+    // members have attested an index it becomes the proposal and the
+    // dispute window opens.
+    pub fn attest_cat(
+        env: Env,
+        market_id: u64,
+        signer: Address,
+        outcome_index: u32,
+    ) -> Result<(), Error> {
+        signer.require_auth();
+        let config: CatSignerConfig = Self::load(&env, DataKey::CatSigners(market_id))?;
+        if !Self::contains(&config.signers, &signer) {
+            return Err(Error::NotSigner);
+        }
+        Self::assert_not_disputed(&env, market_id)?;
+        if Self::resolution_state(&env, market_id).is_terminal() {
+            return Err(Error::AlreadyFinalized);
+        }
+        if outcome_index >= config.outcome_count {
+            return Err(Error::InvalidOutcomeIndex);
+        }
+        if env.storage().persistent().has(&DataKey::CatAttestation(
+            market_id,
+            outcome_index,
+            signer.clone(),
+        )) {
+            return Err(Error::AlreadyAttested);
+        }
+        if env.ledger().timestamp() < Self::market_close_time(&env, market_id)? {
+            return Err(Error::MarketNotClosed);
+        }
+        Self::persist(
+            &env,
+            &DataKey::CatAttestation(market_id, outcome_index, signer),
+            &true,
+        );
+        let count_key = DataKey::CatCount(market_id, outcome_index);
+        let count = Self::cat_attestation_count(&env, market_id, outcome_index) + 1;
+        Self::persist(&env, &count_key, &count);
+        if count >= config.threshold
+            && !env
+                .storage()
+                .persistent()
+                .has(&DataKey::CatProposal(market_id))
+        {
+            let proposal = CatProposal {
+                outcome_index,
+                proposed_at: env.ledger().timestamp(),
+            };
+            Self::persist(&env, &DataKey::CatProposal(market_id), &proposal);
+            CatResolutionProposed {
+                market_id,
+                outcome_index,
+                proposed_at: proposal.proposed_at,
+            }
+            .publish(&env);
+        }
+        Ok(())
+    }
+
+    // Categorical counterpart of `finalize_signers`: once the dispute window
+    // of a proposal has passed and its index still has `threshold`
+    // attestations, resolves the market in market-core and returns the
+    // winning index.
+    pub fn finalize_cat(env: Env, market_id: u64) -> Result<u32, Error> {
+        Self::assert_not_disputed(&env, market_id)?;
+        let config: CatSignerConfig = Self::load(&env, DataKey::CatSigners(market_id))?;
+        let proposal: CatProposal =
+            Self::load(&env, DataKey::CatProposal(market_id)).map_err(|_| Error::NoProposal)?;
+        if env.ledger().timestamp() < proposal.proposed_at + config.dispute_window {
+            return Err(Error::DisputeWindowOpen);
+        }
+        if Self::cat_attestation_count(&env, market_id, proposal.outcome_index) < config.threshold {
+            return Err(Error::ThresholdNotReached);
+        }
+        let market_core: Address = Self::instance_get(&env, DataKey::MarketCore)?;
+        core_call(
+            MarketCoreClient::new(&env, &market_core)
+                .try_resolve_cat(&market_id, &proposal.outcome_index),
+        )?;
+        Self::set_state(&env, market_id, ResolutionState::Finalized);
+        let close_time = Self::market_close_time(&env, market_id)?;
+        Self::bump_market_entries(&env, market_id, close_time);
+        CatResolutionFinalized {
+            market_id,
+            outcome_index: proposal.outcome_index,
+            finalized_at: env.ledger().timestamp(),
+        }
+        .publish(&env);
+        Ok(proposal.outcome_index)
+    }
+
+    // Challenges the current proposal of a `SignersDisputable` market while
+    // its dispute window is still open (strictly before `proposed_at +
+    // dispute_window`, the instant `finalize_signers` becomes callable). The
+    // disputer escrows `dispute_bond` of the collateral token, which freezes
+    // finalization until the escalation authority rules or
+    // `escalation_timeout` lapses. `alternative` is the outcome the disputer
+    // claims is correct (`None`: the market is invalid); it only informs the
+    // ruling and must differ from the proposal (so `None` is rejected for an
+    // `Invalid` proposal). The disputer may also be a proposing signer.
     pub fn dispute(
         env: Env,
         market_id: u64,
@@ -3322,11 +3575,7 @@ impl Resolver {
             }
             None => amount,
         };
-        token::Client::new(&env, &token).transfer(
-            &funder,
-            env.current_contract_address(),
-            &amount,
-        );
+        token::Client::new(&env, &token).transfer(&funder, env.current_contract_address(), &amount);
         env.storage().persistent().set(
             &key,
             &BountyEscrow {
@@ -3413,13 +3662,15 @@ impl Resolver {
     /// signer market (#273).
     pub fn spec_kind(env: Env, market_id: u64) -> SpecKind {
         let storage = env.storage().persistent();
-        if storage.has(&DataKey::Price(market_id)) {
+        if storage.has(&DataKey::Price(market_id)) || storage.has(&DataKey::Scalar(market_id)) {
             SpecKind::Price
         } else if storage.has(&DataKey::PriceScaled(market_id)) {
             SpecKind::ScaledPrice
         } else if storage.has(&DataKey::PriceTwap(market_id)) {
             SpecKind::Twap
-        } else if storage.has(&DataKey::Signers(market_id)) {
+        } else if storage.has(&DataKey::Signers(market_id))
+            || storage.has(&DataKey::CatSigners(market_id))
+        {
             SpecKind::Signers
         } else if storage.has(&DataKey::Disputable(market_id)) {
             SpecKind::Disputable
@@ -3446,14 +3697,23 @@ impl Resolver {
             .instance()
             .get(&DataKey::MarketCore)
             .ok_or(Error::NotInitialized)?;
-        let market =
-            core_call(MarketCoreClient::new(&env, &market_core).try_get_market(&market_id))?;
+        let core = MarketCoreClient::new(&env, &market_core);
+        let close_time = match core_call(core.try_market_kind(&market_id))? {
+            MarketKind::Binary => core_call(core.try_get_market(&market_id))?.close_time,
+            MarketKind::Categorical(_) => {
+                core_call(core.try_get_cat_market(&market_id))?.close_time
+            }
+        };
         Ok(TradeStatus {
             spec: Self::spec_kind(env.clone(), market_id),
             state: Self::resolution_state(&env, market_id),
-            close_time: market.close_time,
-            deadline: Self::deadline(&market),
-            open_proposal: Self::has_proposal(&env, market_id),
+            close_time,
+            deadline: close_time.saturating_add(RESOLUTION_GRACE_SECS),
+            open_proposal: Self::has_proposal(&env, market_id)
+                || env
+                    .storage()
+                    .persistent()
+                    .has(&DataKey::CatProposal(market_id)),
         })
     }
 }
@@ -3578,8 +3838,35 @@ impl Resolver {
         Ok(())
     }
 
-    fn deadline(market: &market_core::Market) -> u64 {
-        market.close_time.saturating_add(RESOLUTION_GRACE_SECS)
+    // `close_time` of either market kind, so spec-independent entrypoints
+    // (`expire_market`, `resolution_deadline`, `attest_cat`) work for
+    // categorical markets too.
+    fn market_close_time(env: &Env, market_id: u64) -> Result<u64, Error> {
+        let market_core: Address = Self::instance_get(env, DataKey::MarketCore)?;
+        let core = MarketCoreClient::new(env, &market_core);
+        Ok(match core_call(core.try_market_kind(&market_id))? {
+            MarketKind::Binary => core_call(core.try_get_market(&market_id))?.close_time,
+            MarketKind::Categorical(_) => {
+                core_call(core.try_get_cat_market(&market_id))?.close_time
+            }
+        })
+    }
+
+    // Committed `resolution_hash` of either market kind.
+    fn market_resolution_hash(env: &Env, market_id: u64) -> Result<BytesN<32>, Error> {
+        let market_core: Address = Self::instance_get(env, DataKey::MarketCore)?;
+        let core = MarketCoreClient::new(env, &market_core);
+        Ok(match core_call(core.try_market_kind(&market_id))? {
+            MarketKind::Binary => core_call(core.try_get_market(&market_id))?.resolution_hash,
+            MarketKind::Categorical(_) => {
+                core_call(core.try_get_cat_market(&market_id))?.resolution_hash
+            }
+        })
+    }
+
+    // `close_time + RESOLUTION_GRACE_SECS` for either market kind.
+    fn market_deadline(env: &Env, market_id: u64) -> Result<u64, Error> {
+        Ok(Self::market_close_time(env, market_id)?.saturating_add(RESOLUTION_GRACE_SECS))
     }
 
     fn expiry_mode(env: &Env, market_id: u64) -> ExpiryMode {
@@ -3591,12 +3878,15 @@ impl Resolver {
                 && Self::resolution_state(env, market_id) != ResolutionState::HybridFallbackOpen)
         {
             ExpiryMode::Price
+        } else if storage.has(&DataKey::Scalar(market_id)) {
+            ExpiryMode::Scalar
         } else if storage.has(&DataKey::Signers(market_id))
             || storage.has(&DataKey::Disputable(market_id))
             || storage.has(&DataKey::WeightedKeys(market_id))
             || storage.has(&DataKey::CommitteeSpec(market_id))
             || (storage.has(&DataKey::Hybrid(market_id))
                 && Self::resolution_state(env, market_id) == ResolutionState::HybridFallbackOpen)
+            || storage.has(&DataKey::CatSigners(market_id))
         {
             ExpiryMode::Signers
         } else {
@@ -3732,6 +4022,7 @@ impl Resolver {
         let storage = env.storage().persistent();
         storage.remove(&DataKey::ProposalV2(market_id));
         storage.remove(&DataKey::Proposal(market_id));
+        storage.remove(&DataKey::CatProposal(market_id));
     }
 
     /// Records `outcome` as the pending proposal (replacing any earlier one,
@@ -3775,7 +4066,9 @@ impl Resolver {
         if let Some(cfg) = storage.get::<_, HybridConfigV2>(&DataKey::HybridV2(market_id)) {
             let snapshot = if let FallbackAuthority::Committee(ref ref_spec) = cfg.fallback {
                 let close_time = Self::market_close_time(env, market_id)?;
-                Some(Self::committee_snapshot(env, market_id, ref_spec, close_time)?)
+                Some(Self::committee_snapshot(
+                    env, market_id, ref_spec, close_time,
+                )?)
             } else {
                 None
             };
@@ -3859,6 +4152,32 @@ impl Resolver {
         ))
     }
 
+    fn cat_attestation_count(env: &Env, market_id: u64, outcome_index: u32) -> u32 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::CatCount(market_id, outcome_index))
+            .unwrap_or(0)
+    }
+
+    // Categorical counterpart of `has_valid_proposal`: a `CatProposal` exists
+    // whose attested count still meets the configured threshold, so
+    // `finalize_cat` will succeed once the dispute window elapses.
+    fn has_valid_cat_proposal(env: &Env, market_id: u64) -> Result<bool, Error> {
+        let Some(proposal) = env
+            .storage()
+            .persistent()
+            .get::<_, CatProposal>(&DataKey::CatProposal(market_id))
+        else {
+            return Ok(false);
+        };
+        let config: CatSignerConfig = env
+            .storage()
+            .persistent()
+            .get(&DataKey::CatSigners(market_id))
+            .ok_or(Error::MarketNotConfigured)?;
+        Ok(Self::cat_attestation_count(env, market_id, proposal.outcome_index) >= config.threshold)
+    }
+
     /// Sets a persistent entry and extends its TTL.
     fn persist<V: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(
         env: &Env,
@@ -3881,7 +4200,7 @@ impl Resolver {
     fn round_weight(env: &Env, market_id: u64, round: u32, outcome: &Outcome) -> u32 {
         env.storage()
             .persistent()
-            .get(&DataKey::Weight(market_id, round, outcome.clone()))
+            .get(&DataKey::Weight(market_id, round, *outcome))
             .unwrap_or(0)
     }
 
@@ -4080,16 +4399,16 @@ impl Resolver {
         Ok((price_scaled, threshold_scaled))
     }
 
-    /// Reads the committed feed on its SEP-40 record grid and validates it.
-    /// The lookup timestamp is `close_time` floored to `resolution()`; SEP-40
-    /// feeds only store records on that grid, so querying `close_time` raw
-    /// would miss every off-boundary close (issue #26). If the aligned record
-    /// is missing the lookback walks the grid back in `resolution()` steps
-    /// while the next candidate could still satisfy `max_staleness`, capped
-    /// at [`MAX_LOOKBACK_RECORDS`] cross-contract calls. A trapping oracle or
-    /// a failing `price` call is `PriceUnavailable`, never a host error; a
-    /// grid with no acceptable record is `StalePrice`; a `resolution()` of 0
-    /// is a broken feed and `InvalidPrice` (it would divide by zero).
+    // Reads the committed feed on its SEP-40 record grid and validates it.
+    // The lookup timestamp is `close_time` floored to `resolution()`; SEP-40
+    // feeds only store records on that grid, so querying `close_time` raw
+    // would miss every off-boundary close (issue #26). If the aligned record
+    // is missing the lookback walks the grid back in `resolution()` steps
+    // while the next candidate could still satisfy `max_staleness`, capped
+    // at [`MAX_LOOKBACK_RECORDS`] cross-contract calls. A trapping oracle or
+    // a failing `price` call is `PriceUnavailable`, never a host error; a
+    // grid with no acceptable record is `StalePrice`; a `resolution()` of 0
+    // is a broken feed and `InvalidPrice` (it would divide by zero).
     fn read_feed_on_grid(
         env: &Env,
         reflector: &Address,
@@ -4205,15 +4524,65 @@ impl Resolver {
             market_id,
             price: data.price,
             price_timestamp: data.timestamp,
-            outcome: outcome.clone(),
+            outcome: *outcome,
         }
         .publish(env);
         PriceResolutionV2 {
             market_id,
             price: data.price,
             price_timestamp: data.timestamp,
-            outcome: outcome.clone(),
+            outcome: *outcome,
             from_snapshot,
+        }
+        .publish(env);
+        Ok(())
+    }
+
+    // Scalar counterpart of `try_price_outcome`: same feed read and
+    // staleness rules, then the clamped in-range position as bps. The
+    // multiply cannot overflow `i128` because `validate_rule` caps `upper`
+    // at `i128::MAX / BPS` and `lower >= 0`, so
+    // `0 <= clamped - lower <= upper - lower <= i128::MAX / BPS`.
+    fn try_scalar_payout(
+        env: &Env,
+        config: &ScalarPriceConfig,
+        close_time: u64,
+    ) -> Result<(u32, PriceData), Error> {
+        let Ok(Ok(Some(data))) =
+            ReflectorPriceClient::new(env, &config.reflector).try_price(&config.asset, &close_time)
+        else {
+            return Err(Error::PriceUnavailable);
+        };
+        if data.timestamp > close_time || close_time - data.timestamp > config.max_staleness {
+            return Err(Error::StalePrice);
+        }
+        if data.price <= 0 {
+            return Err(Error::InvalidPrice);
+        }
+        let clamped = data.price.clamp(config.lower, config.upper);
+        let payout = (clamped - config.lower) * BPS / (config.upper - config.lower);
+        Ok((payout as u32, data))
+    }
+
+    fn settle_scalar(
+        env: &Env,
+        market_core: &Address,
+        market_id: u64,
+        payout_long_bps: u32,
+        data: &PriceData,
+        close_time: u64,
+    ) -> Result<(), Error> {
+        core_call(
+            MarketCoreClient::new(env, market_core)
+                .try_resolve_scalar(&market_id, &payout_long_bps),
+        )?;
+        Self::set_state(env, market_id, ResolutionState::Finalized);
+        Self::bump_market_entries(env, market_id, close_time);
+        ScalarPriceResolution {
+            market_id,
+            price: data.price,
+            price_timestamp: data.timestamp,
+            payout_long_bps,
         }
         .publish(env);
         Ok(())
@@ -4237,6 +4606,8 @@ impl Resolver {
             || storage.has(&DataKey::CommitteeSpec(market_id))
             || storage.has(&DataKey::Hybrid(market_id))
             || storage.has(&DataKey::HybridV2(market_id))
+            || storage.has(&DataKey::CatSigners(market_id))
+            || storage.has(&DataKey::Scalar(market_id))
         {
             return Err(Error::MarketAlreadyConfigured);
         }
@@ -4287,8 +4658,21 @@ impl Resolver {
                     && cfg.fallback_after > 0
                     && cfg.fallback_after >= cfg.price.max_staleness
             }
-            ResolutionSpec::HybridV2(cfg) => {
-                Self::validate_hybrid_v2(env, cfg).is_ok()
+            ResolutionSpec::HybridV2(cfg) => Self::validate_hybrid_v2(env, cfg).is_ok(),
+            ResolutionSpec::CategoricalSigners(cfg) => {
+                !cfg.signers.is_empty()
+                    && cfg.threshold != 0
+                    && cfg.threshold <= cfg.signers.len()
+                    && cfg.dispute_window != 0
+                    && (2..=MAX_CAT_OUTCOMES).contains(&cfg.outcome_count)
+            }
+            // `upper <= i128::MAX / BPS` keeps `try_scalar_payout`'s multiply
+            // provably overflow-free.
+            ResolutionSpec::Scalar(cfg) => {
+                cfg.lower >= 0
+                    && cfg.lower < cfg.upper
+                    && cfg.upper <= i128::MAX / BPS
+                    && cfg.max_staleness != 0
             }
         };
         if valid {
@@ -4399,11 +4783,16 @@ impl Resolver {
             DataKey::TwapGrid(_) => "market",
             DataKey::TwapSamples(_) => "market",
             DataKey::ScaledSnapshot(_) => "market",
+            DataKey::CatSigners(_) => "market",
+            DataKey::CatAttestation(_, _, _) => "market",
+            DataKey::CatCount(_, _) => "market",
+            DataKey::CatProposal(_) => "market",
+            DataKey::Scalar(_) => "market",
         }
     }
 
     fn store_rule(env: &Env, market_id: u64, rule: &ResolutionSpec, close_time: u64) {
-        let (key, state) = match rule {
+        let (_key, state) = match rule {
             ResolutionSpec::Price(cfg) => {
                 let key = DataKey::Price(market_id);
                 Self::persist_market(env, &key, cfg, close_time);
@@ -4438,6 +4827,16 @@ impl Resolver {
                 let key = DataKey::HybridV2(market_id);
                 Self::persist_market(env, &key, cfg, close_time);
                 (key, ResolutionState::HybridPricePending)
+            }
+            ResolutionSpec::CategoricalSigners(cfg) => {
+                let key = DataKey::CatSigners(market_id);
+                Self::persist_market(env, &key, cfg, close_time);
+                (key, ResolutionState::SignersPending)
+            }
+            ResolutionSpec::Scalar(cfg) => {
+                let key = DataKey::Scalar(market_id);
+                Self::persist_market(env, &key, cfg, close_time);
+                (key, ResolutionState::Unconfigured)
             }
         };
         if let Some((_, policy)) = Self::evidence_config_internal(env) {
@@ -4644,8 +5043,10 @@ impl Resolver {
         ref_spec: &CommitteeRef,
         close_time: u64,
     ) -> Result<CommitteeSnapshot, Error> {
-        if let Some((committee_id, epoch)) =
-            env.storage().persistent().get::<_, (u64, u32)>(&DataKey::MarketEpoch(market_id))
+        if let Some((committee_id, epoch)) = env
+            .storage()
+            .persistent()
+            .get::<_, (u64, u32)>(&DataKey::MarketEpoch(market_id))
         {
             return Self::load_snapshot(env, committee_id, epoch);
         }
@@ -4746,13 +5147,19 @@ impl Resolver {
                 // The snapshot is already loaded; pin it to storage so future
                 // reads use the pinned epoch. The epoch bound check is already
                 // enforced by compute_pinned_epoch inside committee_snapshot.
-                if !env.storage().persistent().has(&DataKey::MarketEpoch(market_id)) {
+                if !env
+                    .storage()
+                    .persistent()
+                    .has(&DataKey::MarketEpoch(market_id))
+                {
                     let close_time = Self::market_close_time(env, market_id)?;
                     Self::pin_epoch_for_market(env, market_id, ref_spec, close_time)?;
                 }
                 // Re-read the pinned snapshot to be sure we use the stored pin.
-                let pinned = if let Some((cid, ep)) =
-                    env.storage().persistent().get::<_, (u64, u32)>(&DataKey::MarketEpoch(market_id))
+                let pinned = if let Some((cid, ep)) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, (u64, u32)>(&DataKey::MarketEpoch(market_id))
                 {
                     Self::load_snapshot(env, cid, ep)?
                 } else {
@@ -4922,32 +5329,22 @@ impl Resolver {
         market_id: u64,
         commitment: &BytesN<32>,
     ) -> Result<u64, Error> {
-        let market_core: Address = Self::instance_get(env, DataKey::MarketCore)?;
-        let market =
-            core_call(MarketCoreClient::new(env, &market_core).try_get_market(&market_id))?;
-        if *commitment != market.resolution_hash {
+        if *commitment != Self::market_resolution_hash(env, market_id)? {
             return Err(Error::SpecHashMismatch);
         }
-        Ok(market.close_time)
+        Self::market_close_time(env, market_id)
     }
 
-    fn market_close_time(env: &Env, market_id: u64) -> Result<u64, Error> {
-        let market_core: Address = Self::instance_get(env, DataKey::MarketCore)?;
-        Ok(MarketCoreClient::new(env, &market_core)
-            .get_market(&market_id)
-            .close_time)
-    }
-
-    /// Extends every per-market entry to the market's close-time-aware target.
-    /// Called after each mutating entrypoint so an in-progress vote or a
-    /// finalized market cannot archive mid-settlement.
-    ///
-    /// Per-signer and per-round keys (`AttestationV2`, `EscalationVote`,
-    /// `SigSeen`, `Weight`, `AttestEpoch`, `Evidence`) are not enumerable here
-    /// — they are bumped at write time (see `record_attestation`,
-    /// `persist_market_signer`) and by the permissionless `keep_alive`
-    /// entrypoint for long-idle markets.  Absent keys are skipped: `extend_ttl`
-    /// panics on a missing key.
+    // Extends every per-market entry to the market's close-time-aware target.
+    // Called after each mutating entrypoint so an in-progress vote or a
+    // finalized market cannot archive mid-settlement.
+    //
+    // Per-signer and per-round keys (`AttestationV2`, `EscalationVote`,
+    // `SigSeen`, `Weight`, `AttestEpoch`, `Evidence`) are not enumerable here
+    // — they are bumped at write time (see `record_attestation`,
+    // `persist_market_signer`) and by the permissionless `keep_alive`
+    // entrypoint for long-idle markets.  Absent keys are skipped: `extend_ttl`
+    // panics on a missing key.
     fn bump_market_entries(env: &Env, market_id: u64, close_time: u64) {
         let target = ttl::market_target(env, close_time);
         let storage = env.storage().persistent();
@@ -4997,6 +5394,9 @@ impl Resolver {
             DataKey::TwapGrid(market_id),
             DataKey::TwapSamples(market_id),
             DataKey::ScaledSnapshot(market_id),
+            DataKey::CatSigners(market_id),
+            DataKey::CatProposal(market_id),
+            DataKey::Scalar(market_id),
         ];
         for key in scalar_keys {
             if storage.has(&key) {
@@ -5005,7 +5405,9 @@ impl Resolver {
         }
         // #297: also bump the pinned snapshot's MemberAt and EpochStart entries.
         // These are shared across markets; each market bumping them is idempotent.
-        if let Some((committee_id, epoch)) = storage.get::<_, (u64, u32)>(&DataKey::MarketEpoch(market_id)) {
+        if let Some((committee_id, epoch)) =
+            storage.get::<_, (u64, u32)>(&DataKey::MarketEpoch(market_id))
+        {
             let member_key = DataKey::MemberAt(committee_id, epoch);
             if storage.has(&member_key) {
                 ttl::bump_persistent(env, &member_key, target);
@@ -5042,7 +5444,11 @@ impl Resolver {
             let end = (cursor + limit).min(total);
             while i < end {
                 if let Some(signer) = signers.get(i) {
-                    for outcome in [AttestedOutcome::Yes, AttestedOutcome::No, AttestedOutcome::Invalid] {
+                    for outcome in [
+                        AttestedOutcome::Yes,
+                        AttestedOutcome::No,
+                        AttestedOutcome::Invalid,
+                    ] {
                         let key = DataKey::AttestationV2(market_id, outcome, signer.clone());
                         if storage.has(&key) {
                             ttl::bump_persistent(&env, &key, target);
@@ -5055,7 +5461,11 @@ impl Resolver {
                 }
                 i += 1;
             }
-            if end >= total { 0 } else { end }
+            if end >= total {
+                0
+            } else {
+                end
+            }
         } else {
             0
         };
@@ -5066,7 +5476,7 @@ impl Resolver {
 #[cfg(test)]
 mod test {
     use super::*;
-    use market_core::{Category, MarketStatus};
+    use market_core::{CatStatus, Category, MarketStatus};
     use soroban_sdk::{
         contract, contractimpl,
         testutils::{
@@ -5074,8 +5484,9 @@ mod test {
             Address as _, Events as _, Ledger, MockAuth, MockAuthInvoke,
         },
         token::{self, StellarAssetClient},
-        BytesN, IntoVal,
+        BytesN, IntoVal, Symbol,
     };
+    use std::format;
 
     // ---- dual registration of market-core (coverage, issue #75) ---------------
     //
@@ -5125,7 +5536,15 @@ mod test {
         args: (Address, Address, Address, Address, u32, u32),
     ) -> Address {
         match mc_impl() {
-            McImpl::Wasm => env.register(market_core::WASM, args),
+            McImpl::Wasm => {
+                // Uploading the full contract spec can exceed the default
+                // per-test budget; reset it so each test still runs its
+                // contract calls under the default budget.
+                env.cost_estimate().budget().reset_unlimited();
+                let id = env.register(market_core::WASM, args);
+                env.cost_estimate().budget().reset_default();
+                id
+            }
             McImpl::Native => env.register(
                 ::market_core_native::MarketCore,
                 ::market_core_native::MarketCoreArgs::__constructor(
@@ -5407,8 +5826,8 @@ mod test {
 
         let scaled = spec_fn(&env, &reflector_id, &signer_a, &signer_b);
         let spec = ResolutionSpec::Price(price_spec(&env, &reflector_id));
-        let market_core_id = env.register(
-            market_core::WASM,
+        let market_core_id = register_market_core(
+            &env,
             (
                 admin.clone(),
                 collateral.address(),
@@ -5483,8 +5902,8 @@ mod test {
 
         let twap_cfg = spec_fn(&env, &reflector_id, &signer_a, &signer_b);
         let spec = ResolutionSpec::Price(price_spec(&env, &reflector_id));
-        let market_core_id = env.register(
-            market_core::WASM,
+        let market_core_id = register_market_core(
+            &env,
             (
                 admin.clone(),
                 collateral.address(),
@@ -5686,7 +6105,9 @@ mod test {
     #[test]
     fn set_bounty_token_accepts_only_market_collateral() {
         let f = fixture(|env, reflector, _a, _b| ResolutionSpec::Price(price_spec(env, reflector)));
-        let other = f.env.register_stellar_asset_contract_v2(Address::generate(&f.env));
+        let other = f
+            .env
+            .register_stellar_asset_contract_v2(Address::generate(&f.env));
         assert_eq!(
             f.resolver.try_set_bounty_token(&other.address()),
             Err(Ok(Error::InvalidConfig))
@@ -5754,7 +6175,10 @@ mod test {
 
         assert_eq!(f.resolver.reclaim_bounty(&funder, &f.market_id), 300);
         let collateral = f.market_core.get_config().collateral;
-        assert_eq!(token::Client::new(&f.env, &collateral).balance(&funder), 300);
+        assert_eq!(
+            token::Client::new(&f.env, &collateral).balance(&funder),
+            300
+        );
     }
 
     // spec: RS-REFUND_BOUNTY-PRE-1, RS-REFUND_BOUNTY-POST-1, RS-REFUND_BOUNTY-POST-2, RS-REFUND_BOUNTY-EVT-1
@@ -5763,9 +6187,7 @@ mod test {
         let f = fixture(|env, reflector, _a, _b| ResolutionSpec::Price(price_spec(env, reflector)));
         let funder = funded_bounty(&f, 300);
         // Never revealed, so the guardian may void once the reveal grace ends.
-        f.env
-            .ledger()
-            .set_timestamp(2_000 + REVEAL_GRACE_SECS + 1);
+        f.env.ledger().set_timestamp(2_000 + REVEAL_GRACE_SECS + 1);
         f.resolver
             .guardian_void_market(&f.market_id, &GuardianReason::UnrevealedSpec);
 
@@ -5773,6 +6195,179 @@ mod test {
         let coll = token::Client::new(&f.env, &collateral);
         assert_eq!(coll.balance(&funder), 300);
         assert_eq!(coll.balance(&f.resolver_id), 0);
+    }
+
+    #[contract]
+    struct MockReflector;
+
+    #[contractimpl]
+    impl MockReflector {
+        pub fn set_price(env: Env, price: i128, timestamp: u64) {
+            env.storage()
+                .instance()
+                .set(&0u32, &PriceData { price, timestamp });
+        }
+
+        pub fn price(env: Env, _asset: OracleAsset, _timestamp: u64) -> Option<PriceData> {
+            env.storage().instance().get(&0u32)
+        }
+    }
+
+    fn cat_signer_spec(env: &Env, a: &Address, b: &Address, outcome_count: u32) -> CatSignerConfig {
+        CatSignerConfig {
+            signers: Vec::from_array(env, [a.clone(), b.clone()]),
+            threshold: 2,
+            dispute_window: 100,
+            outcome_count,
+        }
+    }
+
+    // A fixture whose market is categorical (3 outcomes, seeded from
+    // [5000, 3000, 2000] bps) and whose commitment is the legacy hash of the
+    // `CategoricalSigners` rule `spec_fn` returns.
+    fn cat_fixture(spec_fn: impl FnOnce(&Env, &Address, &Address) -> CatSignerConfig) -> Fixture {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
+        env.ledger().set_network_id(NETWORK_ID);
+
+        let admin = Address::generate(&env);
+        let creator = Address::generate(&env);
+        let signer_a = Address::generate(&env);
+        let signer_b = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let resolver_id = Address::generate(&env);
+        let reflector_id = env.register(MockReflector, ());
+
+        let collateral = env.register_stellar_asset_contract_v2(admin.clone());
+        let token = StellarAssetClient::new(&env, &collateral.address());
+        token.mint(&creator, &(1_000 * 10_000_000_i128));
+
+        let spec = ResolutionSpec::CategoricalSigners(spec_fn(&env, &signer_a, &signer_b));
+        let market_core_id = register_market_core(
+            &env,
+            (
+                admin.clone(),
+                collateral.address(),
+                treasury.clone(),
+                resolver_id.clone(),
+                100u32,
+                10_000u32,
+            ),
+        );
+        let resolution_hash = legacy_spec_hash(&env, &spec);
+        let market_core = MarketCoreClient::new(&env, &market_core_id);
+        let market_id = market_core.create_categorical_market(
+            &creator,
+            &BytesN::from_array(&env, &[42u8; 32]),
+            &resolution_hash,
+            &soroban_sdk::String::from_str(&env, "ipfs://resolver-cat-test"),
+            &Category::Crypto,
+            &2_000,
+            &1_000_000_000_i128,
+            &Vec::from_array(&env, [5_000u32, 3_000, 2_000]),
+        );
+
+        env.register_at(
+            &resolver_id,
+            Resolver,
+            ResolverArgs::__constructor(&admin, &market_core_id),
+        );
+        let resolver = ResolverClient::new(&env, &resolver_id);
+
+        Fixture {
+            env,
+            admin,
+            resolver,
+            resolver_id,
+            market_core,
+            market_id,
+            signer_a,
+            signer_b,
+            reflector_id,
+            spec,
+        }
+    }
+
+    fn scalar_spec(env: &Env, reflector: &Address) -> ScalarPriceConfig {
+        ScalarPriceConfig {
+            reflector: reflector.clone(),
+            asset: OracleAsset::Other(Symbol::new(env, "XLM")),
+            lower: 100,
+            upper: 250,
+            max_staleness: 10,
+        }
+    }
+
+    // A fixture whose market is scalar over `[100, 250]` and whose commitment
+    // is the legacy hash of the `Scalar` rule `spec_fn` returns.
+    fn scalar_fixture(spec_fn: impl FnOnce(&Env, &Address) -> ScalarPriceConfig) -> Fixture {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
+        env.ledger().set_network_id(NETWORK_ID);
+
+        let admin = Address::generate(&env);
+        let creator = Address::generate(&env);
+        let signer_a = Address::generate(&env);
+        let signer_b = Address::generate(&env);
+        let treasury = Address::generate(&env);
+        let resolver_id = Address::generate(&env);
+        let reflector_id = env.register(MockReflector, ());
+
+        let collateral = env.register_stellar_asset_contract_v2(admin.clone());
+        let token = StellarAssetClient::new(&env, &collateral.address());
+        token.mint(&creator, &(1_000 * 10_000_000_i128));
+
+        let spec = ResolutionSpec::Scalar(spec_fn(&env, &reflector_id));
+        let market_core_id = register_market_core(
+            &env,
+            (
+                admin.clone(),
+                collateral.address(),
+                treasury.clone(),
+                resolver_id.clone(),
+                100u32,
+                10_000u32,
+            ),
+        );
+        let resolution_hash = legacy_spec_hash(&env, &spec);
+        let market_core = MarketCoreClient::new(&env, &market_core_id);
+        let ResolutionSpec::Scalar(cfg) = &spec else {
+            unreachable!()
+        };
+        let market_id = market_core.create_scalar_market(
+            &creator,
+            &BytesN::from_array(&env, &[42u8; 32]),
+            &resolution_hash,
+            &soroban_sdk::String::from_str(&env, "ipfs://resolver-scalar-test"),
+            &Category::Crypto,
+            &2_000,
+            &1_000_000_000_i128,
+            &5000u32,
+            &cfg.lower,
+            &cfg.upper,
+        );
+
+        env.register_at(
+            &resolver_id,
+            Resolver,
+            ResolverArgs::__constructor(&admin, &market_core_id),
+        );
+        let resolver = ResolverClient::new(&env, &resolver_id);
+
+        Fixture {
+            env,
+            admin,
+            resolver,
+            resolver_id,
+            market_core,
+            market_id,
+            signer_a,
+            signer_b,
+            reflector_id,
+            spec,
+        }
     }
 
     #[test]
@@ -5829,6 +6424,392 @@ mod test {
         assert_eq!(
             f.market_core.get_market(&f.market_id).status,
             MarketStatus::Resolved(market_core::Outcome::No)
+        );
+    }
+
+    #[test]
+    fn cat_signer_mode_requires_threshold_and_waits_for_dispute_window() {
+        let f = cat_fixture(|env, a, b| cat_signer_spec(env, a, b, 3));
+        let ResolutionSpec::CategoricalSigners(spec) = f.spec.clone() else {
+            unreachable!()
+        };
+        f.resolver.register_cat_signer_spec(&f.market_id, &spec);
+        f.env.ledger().set_timestamp(2_000);
+
+        f.resolver.attest_cat(&f.market_id, &f.signer_a, &2u32);
+        f.resolver.attest_cat(&f.market_id, &f.signer_b, &2u32);
+
+        assert_eq!(
+            f.resolver.try_finalize_cat(&f.market_id),
+            Err(Ok(Error::DisputeWindowOpen))
+        );
+        f.env.ledger().set_timestamp(2_100);
+        assert_eq!(f.resolver.finalize_cat(&f.market_id), 2u32);
+        assert_eq!(
+            f.market_core.get_cat_market(&f.market_id).status,
+            CatStatus::Resolved(2)
+        );
+    }
+
+    #[test]
+    fn cat_attest_validations() {
+        let f = cat_fixture(|env, a, b| cat_signer_spec(env, a, b, 3));
+
+        // Nothing revealed yet: attestations cannot be recorded.
+        assert_eq!(
+            f.resolver.try_attest_cat(&f.market_id, &f.signer_a, &0u32),
+            Err(Ok(Error::MarketNotConfigured))
+        );
+
+        let ResolutionSpec::CategoricalSigners(spec) = f.spec.clone() else {
+            unreachable!()
+        };
+        // Outcome counts outside 2..=8 and a zero threshold are rejected by
+        // validation before the commitment is checked.
+        for bad_count in [1u32, 9] {
+            let mut bad = spec.clone();
+            bad.outcome_count = bad_count;
+            assert_eq!(
+                f.resolver.try_register_cat_signer_spec(&f.market_id, &bad),
+                Err(Ok(Error::InvalidConfig))
+            );
+        }
+        let mut bad = spec.clone();
+        bad.threshold = 0;
+        assert_eq!(
+            f.resolver.try_register_cat_signer_spec(&f.market_id, &bad),
+            Err(Ok(Error::InvalidConfig))
+        );
+        // A valid-but-different rule does not match the committed hash.
+        let mut wrong = spec.clone();
+        wrong.threshold = 1;
+        assert_eq!(
+            f.resolver
+                .try_register_cat_signer_spec(&f.market_id, &wrong),
+            Err(Ok(Error::SpecHashMismatch))
+        );
+        f.resolver.register_cat_signer_spec(&f.market_id, &spec);
+        // One reveal per market.
+        assert_eq!(
+            f.resolver.try_register_cat_signer_spec(&f.market_id, &spec),
+            Err(Ok(Error::MarketAlreadyConfigured))
+        );
+
+        // Attesting before close is rejected.
+        f.env.ledger().set_timestamp(1_500);
+        assert_eq!(
+            f.resolver.try_attest_cat(&f.market_id, &f.signer_a, &0u32),
+            Err(Ok(Error::MarketNotClosed))
+        );
+        f.env.ledger().set_timestamp(2_000);
+        // Only configured signers can attest.
+        let outsider = Address::generate(&f.env);
+        assert_eq!(
+            f.resolver.try_attest_cat(&f.market_id, &outsider, &0u32),
+            Err(Ok(Error::NotSigner))
+        );
+        // Indices at or above the committed outcome count are rejected.
+        assert_eq!(
+            f.resolver.try_attest_cat(&f.market_id, &f.signer_a, &3u32),
+            Err(Ok(Error::InvalidOutcomeIndex))
+        );
+        // An attestation is recorded at most once per signer and index.
+        f.resolver.attest_cat(&f.market_id, &f.signer_a, &1u32);
+        assert_eq!(
+            f.resolver.try_attest_cat(&f.market_id, &f.signer_a, &1u32),
+            Err(Ok(Error::AlreadyAttested))
+        );
+    }
+
+    #[test]
+    fn cat_proposal_opens_with_quorum_and_guards_expiry() {
+        let f = cat_fixture(|env, a, b| cat_signer_spec(env, a, b, 3));
+        let ResolutionSpec::CategoricalSigners(spec) = f.spec.clone() else {
+            unreachable!()
+        };
+        f.resolver.register_cat_signer_spec(&f.market_id, &spec);
+        f.env.ledger().set_timestamp(2_000);
+
+        // No proposal until `threshold` signers attest the same index.
+        assert_eq!(
+            f.resolver.try_finalize_cat(&f.market_id),
+            Err(Ok(Error::NoProposal))
+        );
+        f.resolver.attest_cat(&f.market_id, &f.signer_a, &0u32);
+        f.resolver.attest_cat(&f.market_id, &f.signer_b, &1u32);
+        assert_eq!(
+            f.resolver.try_finalize_cat(&f.market_id),
+            Err(Ok(Error::NoProposal))
+        );
+
+        // The quorum that opens the proposal lands past the grace deadline, so
+        // the pending winner blocks expiry…
+        f.env
+            .ledger()
+            .set_timestamp(2_000 + RESOLUTION_GRACE_SECS + 1);
+        f.resolver.attest_cat(&f.market_id, &f.signer_b, &0u32);
+        assert_eq!(
+            f.resolver.try_expire_market(&f.market_id),
+            Err(Ok(Error::ResolutionAvailable))
+        );
+        // …and the guardian can still withdraw it, because `cancel_proposal`
+        // is bounded by the proposal's own dispute window. Afterwards the
+        // market voids.
+        f.resolver
+            .cancel_proposal(&f.market_id, &GuardianReason::DisputeUpheld);
+        f.resolver.expire_market(&f.market_id);
+        assert_eq!(
+            f.market_core.get_cat_market(&f.market_id).status,
+            CatStatus::Void
+        );
+    }
+
+    #[test]
+    fn scalar_price_mode_resolves_mid_range() {
+        let f = scalar_fixture(scalar_spec);
+        let reflector = MockReflectorClient::new(&f.env, &f.reflector_id);
+        reflector.set_price(&176_i128, &1_999_u64);
+
+        let ResolutionSpec::Scalar(spec) = f.spec.clone() else {
+            unreachable!()
+        };
+        f.resolver.register_scalar_spec(&f.market_id, &spec);
+        f.env.ledger().set_timestamp(2_000);
+
+        // (176 - 100) / (250 - 100) in bps: 760_000 / 150 = 5066.67 -> 5066.
+        assert_eq!(f.resolver.resolve_scalar_price(&f.market_id), 5_066);
+        assert_eq!(
+            f.market_core.get_market(&f.market_id).status,
+            MarketStatus::ResolvedScalar(5_066)
+        );
+        // One-shot: the market is terminal after resolution.
+        assert_eq!(
+            f.resolver.try_resolve_scalar_price(&f.market_id),
+            Err(Ok(Error::AlreadyFinalized))
+        );
+    }
+
+    #[test]
+    fn scalar_price_clamps_below_lower() {
+        let f = scalar_fixture(scalar_spec);
+        let reflector = MockReflectorClient::new(&f.env, &f.reflector_id);
+        // 50 is below `lower` (100): the payout clamps to zero instead of
+        // reverting, so the market always resolves.
+        reflector.set_price(&50_i128, &1_999_u64);
+
+        let ResolutionSpec::Scalar(spec) = f.spec.clone() else {
+            unreachable!()
+        };
+        f.resolver.register_scalar_spec(&f.market_id, &spec);
+        f.env.ledger().set_timestamp(2_000);
+
+        assert_eq!(f.resolver.resolve_scalar_price(&f.market_id), 0);
+        assert_eq!(
+            f.market_core.get_market(&f.market_id).status,
+            MarketStatus::ResolvedScalar(0)
+        );
+    }
+
+    #[test]
+    fn scalar_price_clamps_above_upper() {
+        let f = scalar_fixture(scalar_spec);
+        let reflector = MockReflectorClient::new(&f.env, &f.reflector_id);
+        // 400 is above `upper` (250): the payout saturates at 10_000 bps.
+        reflector.set_price(&400_i128, &1_999_u64);
+
+        let ResolutionSpec::Scalar(spec) = f.spec.clone() else {
+            unreachable!()
+        };
+        f.resolver.register_scalar_spec(&f.market_id, &spec);
+        f.env.ledger().set_timestamp(2_000);
+
+        assert_eq!(f.resolver.resolve_scalar_price(&f.market_id), 10_000);
+        assert_eq!(
+            f.market_core.get_market(&f.market_id).status,
+            MarketStatus::ResolvedScalar(10_000)
+        );
+    }
+
+    #[test]
+    fn scalar_rejects_non_positive_price() {
+        let f = scalar_fixture(scalar_spec);
+        let reflector = MockReflectorClient::new(&f.env, &f.reflector_id);
+
+        let ResolutionSpec::Scalar(spec) = f.spec.clone() else {
+            unreachable!()
+        };
+        f.resolver.register_scalar_spec(&f.market_id, &spec);
+        f.env.ledger().set_timestamp(2_000);
+
+        // A non-positive reading is a broken feed, not a value at the bottom
+        // of the range, so it must not clamp silently.
+        for bad in [0_i128, -5] {
+            reflector.set_price(&bad, &1_999_u64);
+            assert_eq!(
+                f.resolver.try_resolve_scalar_price(&f.market_id),
+                Err(Ok(Error::InvalidPrice))
+            );
+            assert_eq!(
+                f.market_core.get_market(&f.market_id).status,
+                MarketStatus::Open
+            );
+        }
+
+        // The rejection is recoverable: a healthy reading resolves normally.
+        reflector.set_price(&200_i128, &1_999_u64);
+        assert_eq!(f.resolver.resolve_scalar_price(&f.market_id), 6_666);
+    }
+
+    #[test]
+    fn scalar_rejects_stale_price() {
+        let f = scalar_fixture(scalar_spec);
+        let reflector = MockReflectorClient::new(&f.env, &f.reflector_id);
+
+        let ResolutionSpec::Scalar(spec) = f.spec.clone() else {
+            unreachable!()
+        };
+        f.resolver.register_scalar_spec(&f.market_id, &spec);
+        f.env.ledger().set_timestamp(2_000);
+
+        // One second older than `max_staleness` (10) is stale...
+        reflector.set_price(&176_i128, &1_989_u64);
+        assert_eq!(
+            f.resolver.try_resolve_scalar_price(&f.market_id),
+            Err(Ok(Error::StalePrice))
+        );
+        // ...a future-dated reading is stale too...
+        reflector.set_price(&176_i128, &2_001_u64);
+        assert_eq!(
+            f.resolver.try_resolve_scalar_price(&f.market_id),
+            Err(Ok(Error::StalePrice))
+        );
+        // ...and exactly `max_staleness` old is the last accepted age.
+        reflector.set_price(&176_i128, &1_990_u64);
+        assert_eq!(f.resolver.resolve_scalar_price(&f.market_id), 5_066);
+    }
+
+    #[test]
+    fn scalar_spec_registration_validations() {
+        let f = scalar_fixture(scalar_spec);
+        let ResolutionSpec::Scalar(spec) = f.spec.clone() else {
+            unreachable!()
+        };
+
+        // The reveal is validated before the commitment is checked.
+        for (lower, upper, max_staleness) in [
+            (100_i128, 100_i128, 10u64), // empty range
+            (250, 100, 10),              // inverted range
+            (-1, 250, 10),               // negative lower
+            (0, i128::MAX / BPS + 1, 10),
+            (100, 250, 0), // staleness window disabled
+        ] {
+            let mut bad = spec.clone();
+            bad.lower = lower;
+            bad.upper = upper;
+            bad.max_staleness = max_staleness;
+            assert_eq!(
+                f.resolver.try_register_scalar_spec(&f.market_id, &bad),
+                Err(Ok(Error::InvalidConfig))
+            );
+        }
+
+        // A valid-but-different rule does not match the committed hash.
+        let mut wrong = spec.clone();
+        wrong.upper = 251;
+        assert_eq!(
+            f.resolver.try_register_scalar_spec(&f.market_id, &wrong),
+            Err(Ok(Error::SpecHashMismatch))
+        );
+
+        f.resolver.register_scalar_spec(&f.market_id, &spec);
+        // One reveal per market, even with the identical rule.
+        assert_eq!(
+            f.resolver.try_register_scalar_spec(&f.market_id, &spec),
+            Err(Ok(Error::MarketAlreadyConfigured))
+        );
+    }
+
+    #[test]
+    fn scalar_spec_hash_disjoint_from_price() {
+        // A price rule revealed against a scalar commitment mismatches...
+        let f = scalar_fixture(scalar_spec);
+        let as_price = PriceConfig {
+            reflector: f.reflector_id.clone(),
+            asset: OracleAsset::Other(Symbol::new(&f.env, "XLM")),
+            threshold: 100,
+            direction: PriceDirection::Above,
+            max_staleness: 10,
+        };
+        assert_eq!(
+            f.resolver.try_register_price_spec(&f.market_id, &as_price),
+            Err(Ok(Error::SpecHashMismatch))
+        );
+
+        // ...and a scalar rule cannot be revealed against a price commitment.
+        let g = fixture(|env, reflector, _a, _b| ResolutionSpec::Price(price_spec(env, reflector)));
+        let as_scalar = ScalarPriceConfig {
+            reflector: g.reflector_id.clone(),
+            asset: OracleAsset::Other(Symbol::new(&g.env, "XLM")),
+            lower: 100,
+            upper: 250,
+            max_staleness: 10,
+        };
+        assert_eq!(
+            g.resolver
+                .try_register_scalar_spec(&g.market_id, &as_scalar),
+            Err(Ok(Error::SpecHashMismatch))
+        );
+    }
+
+    // Appending `ResolutionSpec::Scalar` must not move the commitment of any
+    // variant that existed before it. These hashes pre-date scalar support;
+    // they are re-pinned here through the production `legacy_spec_hash` path
+    // (the `golden` module pins the same bytes via raw `sha256(to_xdr)`).
+    #[test]
+    fn existing_spec_hashes_unchanged() {
+        let env = Env::default();
+        let hex = |h: &BytesN<32>| -> std::string::String {
+            h.to_array().iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let g1 = Address::from_str(
+            &env,
+            "GBAKBHXK7SV7C3HGY3DDYB4QWUEGL52SEF6OO77LAD672JVXD4QCYJLF",
+        );
+
+        let price = ResolutionSpec::Price(PriceConfig {
+            reflector: Address::from_str(
+                &env,
+                "CC3KU5TWAATOBXLWIV4ZTXNEM44VIOY3ZTR7KTJTBOOBP7YIXMCDSWDJ",
+            ),
+            asset: OracleAsset::Other(Symbol::new(&env, "XLM")),
+            threshold: 2_000,
+            direction: PriceDirection::Above,
+            max_staleness: 10,
+        });
+        assert_eq!(
+            hex(&legacy_spec_hash(&env, &price)),
+            "b6f2458326d5f76bd9b53a93a103ea6c0fed7129c5496e91e3faef9a9a23d469",
+        );
+
+        let signers = ResolutionSpec::Signers(SignerConfig {
+            signers: Vec::from_array(&env, [g1.clone()]),
+            threshold: 1,
+            dispute_window: 5,
+        });
+        assert_eq!(
+            hex(&legacy_spec_hash(&env, &signers)),
+            "b935a3beeebdbf7b9defc916410f19a1740a3920623230152e41a812b6f141c4",
+        );
+
+        let cat = ResolutionSpec::CategoricalSigners(CatSignerConfig {
+            signers: Vec::from_array(&env, [g1]),
+            threshold: 1,
+            dispute_window: 5,
+            outcome_count: 2,
+        });
+        assert_eq!(
+            hex(&legacy_spec_hash(&env, &cat)),
+            "16db57d51742d266dccd1a70539afc160971c942605a0ae8f15b5a18cd1b2837",
         );
     }
 
@@ -8670,13 +9651,15 @@ mod test {
         let member_vec = Vec::from_slice(&f.env, &members);
         f.resolver
             .create_committee(&f.admin, &member_vec, &threshold, &MIN_ROTATION_DELAY);
-        f.resolver
-            .register_committee_spec(&f.market_id, &CommitteeRef {
+        f.resolver.register_committee_spec(
+            &f.market_id,
+            &CommitteeRef {
                 committee_id: 0,
                 min_epoch: 1,
                 max_rotation_delta,
                 dispute_window: 100,
-            });
+            },
+        );
         (f, members)
     }
 
@@ -8694,8 +9677,7 @@ mod test {
         assert_eq!(pin.unwrap().1, 1u32);
 
         let new_members = Vec::from_array(&f.env, [members[1].clone(), members[2].clone()]);
-        f.resolver
-            .propose_rotation(&0, &new_members, &2);
+        f.resolver.propose_rotation(&0, &new_members, &2);
         f.env.ledger().set_timestamp(2_000 + MIN_ROTATION_DELAY + 1);
         f.resolver.execute_rotation(&0);
 
@@ -8711,8 +9693,7 @@ mod test {
 
         let new_member = Address::generate(&f.env);
         let new_members = Vec::from_array(&f.env, [new_member.clone(), members[2].clone()]);
-        f.resolver
-            .propose_rotation(&0, &new_members, &2);
+        f.resolver.propose_rotation(&0, &new_members, &2);
         f.env.ledger().set_timestamp(2_000 + MIN_ROTATION_DELAY + 1);
         f.resolver.execute_rotation(&0);
 
@@ -8800,9 +9781,12 @@ mod test {
     #[test]
     fn legacy_committee_without_epoch_start_pins_epoch_1() {
         let (f, _members) = committee_market(3, 2, 1);
-        f.env.storage()
-            .persistent()
-            .remove(&DataKey::EpochStart(0, 1));
+        f.env.as_contract(&f.resolver_id, || {
+            f.env
+                .storage()
+                .persistent()
+                .remove(&DataKey::EpochStart(0, 1));
+        });
         f.env.ledger().set_timestamp(2_000);
         let pinned = f.resolver.pin_committee_epoch(&f.market_id);
         assert_eq!(pinned.1, 1u32);
@@ -8994,9 +9978,26 @@ mod test {
             BudgetBurnerOracleClient::new(&f.env, &oracle_id).set_iterations(&50_000);
             let state_before = f.resolver.state(&f.market_id);
             f.env.cost_estimate().budget().reset_default();
-            assert!(f.resolver.try_resolve_price(&f.market_id).is_err());
+            // On soroban-env-host 27 a budget `ExceededLimit` is a fatal trap,
+            // not a catchable `try_` error (`try_call` only recovers
+            // recoverable errors), so `try_resolve_price` can unwind instead of
+            // returning `Err`. Either way the resolution must not land, and the
+            // market's state must be untouched. On-chain the whole transaction
+            // reverts.
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                f.resolver.try_resolve_price(&f.market_id)
+            }));
             f.env.cost_estimate().budget().reset_unlimited();
+            let reverted = match outcome {
+                Ok(r) => r.is_err(),
+                Err(_) => true,
+            };
+            assert!(
+                reverted,
+                "budget-burning oracle must not resolve the market"
+            );
             assert_eq!(f.resolver.state(&f.market_id), state_before);
+            assert_eq!(state_before, ResolutionState::Unconfigured);
         }
 
         #[test]
@@ -9666,7 +10667,7 @@ mod test {
         Sep40MockClient::new(&f.env, &f.reflector_id).set_panic(&true);
         f.env.ledger().set_timestamp(2_000 + ORACLE_GRACE_SECS + 1);
         let options = f.resolver.guardian_options(&f.market_id);
-        assert!(!options.contains(&GuardianReason::OracleUnavailable));
+        assert!(!options.contains(GuardianReason::OracleUnavailable));
     }
 }
 
@@ -9742,6 +10743,7 @@ mod shared_types {
 #[cfg(test)]
 mod golden {
     use super::*;
+    use soroban_sdk::Symbol;
     use std::{format, string::String};
 
     const G1: &str = "GBAKBHXK7SV7C3HGY3DDYB4QWUEGL52SEF6OO77LAD672JVXD4QCYJLF";
@@ -9763,6 +10765,25 @@ mod golden {
         })
     }
 
+    fn cat_signers(
+        env: &Env,
+        keys: &[&str],
+        outcome_count: u32,
+        threshold: u32,
+        dispute_window: u64,
+    ) -> ResolutionSpec {
+        let mut signers = Vec::new(env);
+        for key in keys {
+            signers.push_back(Address::from_str(env, key));
+        }
+        ResolutionSpec::CategoricalSigners(CatSignerConfig {
+            signers,
+            threshold,
+            dispute_window,
+            outcome_count,
+        })
+    }
+
     fn price(
         env: &Env,
         asset: OracleAsset,
@@ -9779,9 +10800,53 @@ mod golden {
         })
     }
 
+    fn scalar(
+        env: &Env,
+        asset: OracleAsset,
+        lower: i128,
+        upper: i128,
+        max_staleness: u64,
+    ) -> ResolutionSpec {
+        ResolutionSpec::Scalar(ScalarPriceConfig {
+            reflector: Address::from_str(env, C1),
+            asset,
+            lower,
+            upper,
+            max_staleness,
+        })
+    }
+
     fn hex_of(env: &Env, spec: &ResolutionSpec) -> String {
         let hash: BytesN<32> = env.crypto().sha256(&spec.clone().to_xdr(env)).into();
         hash.to_array().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    // Shared byte-for-byte with `golden_scalar_vectors` in
+    // `scripts/spec-hash`: the scalar variant (tag 5) mirrors the price
+    // fields, so it must be pinned against drifting into the price hash
+    // space.
+    #[test]
+    fn golden_legacy_scalar_spec_hashes() {
+        let env = Env::default();
+        let xlm = || OracleAsset::Other(Symbol::new(&env, "XLM"));
+        let asset = |id: &str| OracleAsset::Stellar(Address::from_str(&env, id));
+        let vectors = [
+            (
+                scalar(&env, xlm(), 100, 250, 10),
+                "e97c4bccc39a4538850b22e703019c3b69971a00b99bc73117cc67e044e26822",
+            ),
+            (
+                scalar(&env, asset(C2), 0, 1_000_000_000_000, 300),
+                "1d94380e9112c6f80f7542106dcc75ffc1426a634da2a07440fac72d2033fa08",
+            ),
+        ];
+        for (spec, expected) in vectors {
+            assert_eq!(hex_of(&env, &spec), expected);
+        }
+        assert_ne!(
+            hex_of(&env, &scalar(&env, xlm(), 2_000, 2_000, 10)),
+            hex_of(&env, &price(&env, xlm(), 2_000, PriceDirection::Above, 10)),
+        );
     }
 
     #[test]
@@ -9816,6 +10881,32 @@ mod golden {
             "4373448f97b0dd998a70efd9a1bfd3b3b8639bebaf682d9fc083c11f248a99ee"
         );
         assert_ne!(declared, canonical);
+    }
+
+    // Shared byte-for-byte with `golden_cat_signers_vectors` in
+    // `scripts/spec-hash`: the CLI parsers and the contract types must produce
+    // byte-identical commitments, and the appended variant must not collide
+    // with any existing one.
+    #[test]
+    fn golden_legacy_cat_signer_spec_hashes() {
+        let env = Env::default();
+        let vectors = [
+            (
+                cat_signers(&env, &[G1], 2, 1, 5),
+                "16db57d51742d266dccd1a70539afc160971c942605a0ae8f15b5a18cd1b2837",
+            ),
+            (
+                cat_signers(&env, &[G1, G2, G3], 3, 2, 3_600),
+                "21b750237b5cb3f54bdc71ec55a1d8073a3b860f6cb3cb3b9717570dc42092e7",
+            ),
+        ];
+        for (spec, expected) in vectors {
+            assert_eq!(hex_of(&env, &spec), expected);
+        }
+        assert_ne!(
+            hex_of(&env, &cat_signers(&env, &[G1], 2, 1, 5)),
+            hex_of(&env, &signers(&env, &[G1], 1, 5)),
+        );
     }
 
     #[test]
@@ -10016,5 +11107,4 @@ mod golden {
         let b = DeclaredReversed { beta: 2, alpha: 1 }.to_xdr(&env);
         assert_eq!(a, b);
     }
-
 }

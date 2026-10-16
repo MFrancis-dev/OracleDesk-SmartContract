@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+- #6: added `agent_buy_cat` so treasury-funded trading works on categorical
+  markets with the same per-trade/per-market caps as `agent_buy`.
+- Regenerated from source, picking up already-merged develop entrypoints
+  (`close_epoch`, `epoch`, `pending_deposit`, `pending_redeem`,
+  `settle_deposit`, `settle_redeem` and their types) plus the appended
+  `ResolutionSpec` variants.
+
 ## 0.3.0
 
 - Regenerated from source; the committed bindings had drifted from the

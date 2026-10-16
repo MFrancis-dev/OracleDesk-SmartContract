@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0
+
+- Categorical (#6) and scalar (#7) resolution: new `register_cat_signer_spec`,
+  `attest_cat`, `finalize_cat`, `register_scalar_spec`, `resolve_scalar_price`,
+  events `CatResolutionProposed`, `CatResolutionFinalized`,
+  `ScalarPriceResolution`, and appended `ResolutionSpec` variants
+  (`CategoricalSigners`, `Scalar`) with their config types.
+- Regenerated from source.
+
+Breaking interface changes (from `interface-manifest check`):
+
+- type CatSignerConfig: added
+- type ResolutionSpec: definition changed
+- type ScalarPriceConfig: added
+
 ## 0.2.0
 
 - Regenerated from source; the committed bindings had drifted from the

@@ -162,6 +162,7 @@ impl OutcomeToken {
 
     /// Sets `spender`'s allowance over `from`'s tokens. A non-zero amount must
     /// still be live at `live_until_ledger`; setting zero is always allowed.
+    #[allow(deprecated)]
     pub fn approve(
         env: Env,
         from: Address,
@@ -227,15 +228,14 @@ impl OutcomeToken {
 
     /// Factory only: credits `to` for shares the factory has just moved into
     /// this contract's market-core position.
+    #[allow(deprecated)]
     pub fn mint(env: Env, to: Address, amount: i128) -> Result<(), Error> {
         require_factory(&env);
         if amount <= 0 {
             return Err(Error::InvalidAmount);
         }
         ensure_not_redeemed(&env)?;
-        let new_supply = supply(&env)
-            .checked_add(amount)
-            .ok_or(Error::Overflow)?;
+        let new_supply = supply(&env).checked_add(amount).ok_or(Error::Overflow)?;
         let new_balance = balance_of(&env, &to)
             .checked_add(amount)
             .ok_or(Error::Overflow)?;
@@ -257,6 +257,7 @@ impl OutcomeToken {
     /// Factory only: pays `holder` a pro-rata share of the market's payout.
     /// The first call redeems the token's whole market-core position, which
     /// fails until the market is final. Returns the amount paid.
+    #[allow(deprecated)]
     pub fn redeem_wrapped(env: Env, holder: Address) -> Result<i128, Error> {
         require_factory(&env);
         let balance = balance_of(&env, &holder);
@@ -275,9 +276,7 @@ impl OutcomeToken {
             .ok_or(Error::Overflow)?
             / state.supply_at_redeem;
         set_balance(&env, &holder, 0);
-        let new_supply = supply(&env)
-            .checked_sub(balance)
-            .ok_or(Error::Overflow)?;
+        let new_supply = supply(&env).checked_sub(balance).ok_or(Error::Overflow)?;
         set_supply(&env, new_supply);
         if payout > 0 {
             token::TokenClient::new(&env, &collateral(&env)).transfer(
@@ -427,6 +426,7 @@ fn spend_allowance(
     Ok(())
 }
 
+#[allow(deprecated)]
 fn move_balance(env: &Env, from: &Address, to: &Address, amount: i128) -> Result<(), Error> {
     if amount < 0 {
         return Err(Error::InvalidAmount);
@@ -445,14 +445,17 @@ fn move_balance(env: &Env, from: &Address, to: &Address, amount: i128) -> Result
         set_balance(env, from, from_balance - amount);
         set_balance(env, to, to_balance);
     }
-    env.events()
-        .publish((Symbol::new(env, "transfer"), from.clone(), to.clone()), amount);
+    env.events().publish(
+        (Symbol::new(env, "transfer"), from.clone(), to.clone()),
+        amount,
+    );
     Ok(())
 }
 
 /// Burns `holder`'s tokens and moves the matching shares back to the holder's
 /// market-core position. The token is the direct caller of market-core, so
 /// `from` (this contract) is authorized without an explicit auth entry.
+#[allow(deprecated)]
 fn unwrap_to(env: &Env, holder: &Address, amount: i128) -> Result<(), Error> {
     if amount <= 0 {
         return Err(Error::InvalidAmount);
@@ -501,7 +504,10 @@ fn settle(env: &Env) -> RedemptionState {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{testutils::{Address as _, Ledger}, Address, Env};
+    use soroban_sdk::{
+        testutils::{Address as _, Ledger},
+        Address, Env,
+    };
 
     /// Registers a token as if the factory had deployed it. Returns the
     /// token's address and the factory's address.
@@ -552,13 +558,14 @@ mod test {
         let client = OutcomeTokenClient::new(&env, &id);
         let alice = Address::generate(&env);
         let bob = Address::generate(&env);
+        let bob_muxed: MuxedAddress = bob.clone().into();
         client.mint(&alice, &100);
-        client.transfer(&alice, &bob.clone().into(), &30);
+        client.transfer(&alice, &bob_muxed, &30);
         assert_eq!(client.balance(&alice), 70);
         assert_eq!(client.balance(&bob), 30);
         assert_eq!(client.total_supply(), 100);
         assert_eq!(
-            client.try_transfer(&alice, &bob.clone().into(), &71),
+            client.try_transfer(&alice, &bob_muxed, &71),
             Err(Ok(Error::InsufficientBalance))
         );
     }

@@ -66,7 +66,7 @@
     "attest": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Records `signer`'s vote for `outcome` (allowed only once `close_time` has passed). `Invalid` claims the question is unanswerable; an `Invalid` proposal finalizes by voiding the market. Split votes: every outcome, `Invalid` included, has its own counter, and a signer is deduplicated per `(outcome, signer)`, so one signer may attest several outcomes (existing behaviour, extended to `Invalid`). The first outcome to reach threshold becomes the proposal and later `Yes`/`No` quorums never move it. The one exception: `Invalid` reaching threshold replaces a pending `Yes`/`No` proposal and restarts the dispute window, because a quorum saying the question cannot be answered outranks an answer to it. An `Invalid` proposal is never replaced. (Requiring `Invalid` to beat every other count is a possible follow-up.)",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -89,6 +89,38 @@
           }
         ],
         "name": "attest",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "attest_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "signer",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "outcome_index",
+            "type_": "u32"
+          }
+        ],
+        "name": "attest_cat",
         "outputs": [
           {
             "result": {
@@ -401,7 +433,7 @@
     "dispute": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Challenges the current proposal of a `SignersDisputable` market while its dispute window is still open (strictly before `proposed_at + dispute_window`, the instant `finalize_signers` becomes callable). The disputer escrows `dispute_bond` of the collateral token, which freezes finalization until the escalation authority rules or `escalation_timeout` lapses. `alternative` is the outcome the disputer claims is correct (`None`: the market is invalid); it only informs the ruling and must differ from the proposal (so `None` is rejected for an `Invalid` proposal). The disputer may also be a proposing signer.",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -595,7 +627,7 @@
     "expire_market": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Permissionless liveness fallback: once `resolution_deadline` has passed, anyone may void a market that is still unresolved, so collateral is never locked behind a missing reveal, a dead feed or silent signers. Resolution is preferred over voiding. A price market whose feed is valid right now is *resolved* instead (so a stalled caller can never force a void on a resolvable market), and a market with a pending signer proposal is refused with `ResolutionAvailable` until `finalize_signers` settles it.",
+        "doc": "Permissionless liveness fallback: once `resolution_deadline` has passed, anyone may void a market that is still unresolved, so collateral is never locked behind a missing reveal, a dead feed or silent signers. Resolution is preferred over voiding. A price market whose feed is valid right now is *resolved* instead (so a stalled caller can never force a void on a resolvable market), and a market with a pending",
         "inputs": [
           {
             "doc": "",
@@ -609,6 +641,28 @@
             "result": {
               "error_type": "error",
               "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "finalize_cat": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "finalize_cat",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u32"
             }
           }
         ]
@@ -1005,6 +1059,37 @@
         ]
       }
     },
+    "register_cat_signer_spec": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "spec",
+            "type_": {
+              "udt": {
+                "name": "CatSignerConfig"
+              }
+            }
+          }
+        ],
+        "name": "register_cat_signer_spec",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
     "register_committee_spec": {
       "kind": "function_v0",
       "spec": {
@@ -1160,10 +1245,41 @@
         ]
       }
     },
+    "register_scalar_spec": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "spec",
+            "type_": {
+              "udt": {
+                "name": "ScalarPriceConfig"
+              }
+            }
+          }
+        ],
+        "name": "register_scalar_spec",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
     "register_scaled_price_spec": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Reveals a decimal-explicit price rule committed to as `sha256(SCALED_SPEC_DOMAIN || XDR(ScaledPriceConfig))` (issue #26). Same commit/reveal flow as [`register_price_spec`]; `threshold_decimals` above [`MAX_THRESHOLD_DECIMALS`] is `InvalidConfig` (no `i128` scale factor exists that large). The preimage is its own domain-tagged space rather than a `ResolutionSpec` variant because PR #176 moved that enum to `oracledesk-types` (edited only via maintainer follow-up; see ADR 0001) — every existing `Price` / `Signers` / V2 commitment stays byte-for-byte valid either way.",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -1256,7 +1372,7 @@
     "register_twap_spec": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Reveals a time-weighted-average price rule committed to as `sha256(TWAP_SPEC_DOMAIN || XDR(TwapConfig))` (issue #27). Same commit/reveal flow as [`register_scaled_price_spec`], with two differences. First, the static validation ([`validate_twap_rule`]): `window > 0`, `min_samples >= 2`, `max_gap` in `(0, window]`, `threshold >= 0`. Second, feasibility is checked *against the live feed*: the grid period only exists on-chain, so registration calls `resolution()` on the configured reflector and rejects `window / resolution > MAX_TWAP_SAMPLES` or `min_samples > window / resolution` with `InvalidConfig`. This makes the reflector required reachable at registration (a trapping feed gives `PriceUnavailable`) — deliberate: an unresolvable TWAP market is caught at reveal time, not at close.",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -1340,7 +1456,7 @@
     "resolution_role": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Read-only membership view (issue #322): the role `who` (or any of its Ed25519 `keys`, for weighted-key markets) has in resolving `market_id`. Checks `SignerConfig.signers` for Signers, Disputable and the hybrid signer fallback, the bound committee epoch's members for committee markets (the would-be pin before the first attestation), and the weighted key set for weighted markets. Membership wins over the guardian role; the resolver admin is otherwise `Guardian`. At most `MAX_WEIGHTED_SIGNERS` keys are inspected. Writes nothing, including TTL bumps.",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -1428,6 +1544,28 @@
                   "name": "Outcome"
                 }
               }
+            }
+          }
+        ]
+      }
+    },
+    "resolve_scalar_price": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "market_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "resolve_scalar_price",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "u32"
             }
           }
         ]
@@ -1652,7 +1790,7 @@
     "snapshot_price": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Pins the committed feed's price for `close_time` in resolver storage, so `resolve_price` still works after the oracle's bounded history has aged that record out (SEP-40 `price(asset, timestamp)` returns `None` outside the retained window). Permissionless: `caller` only authorizes being recorded as `taken_by`. Callable any time after `close_time` while the market is unresolved, but in practice it must run within the oracle's retention window (see `docs/architecture.md`, \"Oracle history retention\"). The first valid snapshot wins (`SnapshotExists` afterwards): for a fixed `(asset, close_time)` the answer is deterministic, and freezing it deliberately prefers determinism over an oracle later rewriting history. A price `resolve_price` would reject is never stored. Issue #321: `PriceScaled` markets are supported too. Their snapshot ([`ScaledSnapshot`], under its own key) pins the grid record *and* the feed's `decimals()` read in the same call, so a later decimals change cannot alter the rescaled comparison. TWAP",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -1683,7 +1821,7 @@
     "snapshot_twap_samples": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Permissionless TWAP sample snapshot (issue #321). Records the answers of up to `min(max_reads, MAX_TWAP_SNAPSHOT_READS)` not-yet-stored grid slots whose timestamp has already passed, so a TWAP market still resolves after the feed's bounded history has aged its oldest records out. `caller` only authorizes being recorded as the snapshotter. - Allowed before close for slots already in the past: their answer is final. - Slots are read oldest first, because the oldest records age out of the feed first. - A record is validated as resolution would (`price > 0` else `InvalidPrice`, `timestamp <= close_time` else `StalePrice`) and must not be newer than its slot query (`StalePrice`); an invalid record aborts the call and is never stored. - \"No record\" is stored as `Missing` only once `slot_ts <= now - res`, so a record that is about to be published is not frozen as absent. - Markets revealed before the grid pin existed freeze the live `resolution()` into `TwapGrid` on the first call. Storing the correct answer early",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -1817,7 +1955,7 @@
     "submit_signatures_v2": {
       "kind": "function_v0",
       "spec": {
-        "doc": "Version 2 of [`Resolver::submit_signatures`] (issue #326): the signed message is built by `attestation_message_v2`, whose outcome byte can encode [`AttestedOutcome::Invalid`], so a weighted committee can void a market whose question turned out to be unanswerable. Same preconditions as v1. A key signs at most once per round across every outcome *and* both message versions (no equivocation); v1 and v2 signatures for the same Yes/No outcome in one round add up. An `Invalid` weight crossing the threshold displaces a pending Yes/No proposal once, the same rule address-based signers follow. A v1 signature submitted here (or a v2 one to `submit_signatures`) fails verification and aborts the batch, so pre-verify off-chain.",
+        "doc": "",
         "inputs": [
           {
             "doc": "",
@@ -2020,6 +2158,40 @@
         "name": "AttestedOutcome"
       }
     },
+    "CatSignerConfig": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "dispute_window",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "outcome_count",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "signers",
+            "type_": {
+              "vec": {
+                "element_type": "address"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "threshold",
+            "type_": "u32"
+          }
+        ],
+        "lib": "",
+        "name": "CatSignerConfig"
+      }
+    },
     "Committee": {
       "kind": "udt_struct_v0",
       "spec": {
@@ -2203,6 +2375,12 @@
             "void_v0": {
               "doc": "",
               "name": "Price"
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "Scalar"
             }
           },
           {
@@ -2643,6 +2821,19 @@
           {
             "tuple_v0": {
               "doc": "",
+              "name": "CategoricalSigners",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "CatSignerConfig"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
               "name": "Committee",
               "type_": [
                 {
@@ -2687,6 +2878,19 @@
                 {
                   "udt": {
                     "name": "PriceConfig"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "Scalar",
+              "type_": [
+                {
+                  "udt": {
+                    "name": "ScalarPriceConfig"
                   }
                 }
               ]
@@ -2894,10 +3098,49 @@
         "name": "RuleKind"
       }
     },
+    "ScalarPriceConfig": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "asset",
+            "type_": {
+              "udt": {
+                "name": "OracleAsset"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "lower",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "name": "max_staleness",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "reflector",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "upper",
+            "type_": "i128"
+          }
+        ],
+        "lib": "",
+        "name": "ScalarPriceConfig"
+      }
+    },
     "ScaledPriceConfig": {
       "kind": "udt_struct_v0",
       "spec": {
-        "doc": "Decimal-explicit price rule (issue #26, goal 2). Unlike the legacy [`PriceConfig`] — re-exported here from `oracledesk-types`, whose `threshold` is in *feed-native units* and is compared to the raw feed price with no scaling, so every committed legacy hash and meaning is unchanged (ADR 0001) — this struct records `threshold_decimals`, and resolution rescales both the threshold and the feed price to `max(feed_decimals, threshold_decimals)` with checked arithmetic before comparing. A creator who means \"$0.20\" commits `threshold = 20`, `threshold_decimals = 2` instead of guessing the feed's scale. `PriceConfig` and `SignerConfig` deliberately do **not** appear here: PR #176 made `contracts/oracledesk-types` their canonical home and this crate re-exports them (see the `pub use` at the top of this file), so a `resolution_hash` commitment never depends on which crate declared the type. [`ScaledPriceConfig`] stays resolver-local for now for the same reason ADR 0001 can state its append-only rule so precisely",
+        "doc": "",
         "fields": [
           {
             "doc": "",
@@ -3121,7 +3364,7 @@
     "TwapConfig": {
       "kind": "udt_struct_v0",
       "spec": {
-        "doc": "Time-weighted-average price rule (issue #27). The market settles on the average of the feed's records over a window ending at `close_time` instead of a single print: a manipulated or anomalous close record can no longer decide the market on its own. Like the legacy [`PriceConfig`] (and unlike [`ScaledPriceConfig`], issue #26) the `threshold` is in feed-native units — the TWAP is a raw-price average — and the committed comparison applies to the floored average (see `twap_outcome` and ADR 0001). `min_samples`/`max_gap` encode how much of the window the feed must actually have filled: resolution is rejected (`StalePrice`) below `min_samples` present records or when any gap — window start to first sample, consecutive samples, or last sample to `close_time` — exceeds `max_gap`. Same canonical-home note as [`ScaledPriceConfig`]: this is a resolver-local type committing through a domain-tagged preimage ([`twap_spec_hash`]) because PR #176 froze `oracledesk-types`' `ResolutionSpec` as the shared enum router",
+        "doc": "",
         "fields": [
           {
             "doc": "",
@@ -3410,6 +3653,11 @@
             "doc": "",
             "name": "InvalidConfig",
             "value": 3
+          },
+          {
+            "doc": "",
+            "name": "InvalidOutcomeIndex",
+            "value": 50
           },
           {
             "doc": "",
@@ -3819,6 +4067,70 @@
         ],
         "prefix_topics": [
           "bounty_refunded"
+        ]
+      }
+    },
+    "CatResolutionFinalized": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "CatResolutionFinalized",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "outcome_index",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "finalized_at",
+            "type_": "u64"
+          }
+        ],
+        "prefix_topics": [
+          "cat_resolution_finalized"
+        ]
+      }
+    },
+    "CatResolutionProposed": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "CatResolutionProposed",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "outcome_index",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "proposed_at",
+            "type_": "u64"
+          }
+        ],
+        "prefix_topics": [
+          "cat_resolution_proposed"
         ]
       }
     },
@@ -4530,6 +4842,44 @@
         ]
       }
     },
+    "ScalarPriceResolution": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "",
+        "lib": "",
+        "name": "ScalarPriceResolution",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "market_id",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "price",
+            "type_": "i128"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "price_timestamp",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "payout_long_bps",
+            "type_": "u32"
+          }
+        ],
+        "prefix_topics": [
+          "scalar_price_resolution"
+        ]
+      }
+    },
     "SignaturesSubmitted": {
       "kind": "event_v0",
       "spec": {
@@ -4675,6 +5025,7 @@
     "Outcome": "market-core"
   },
   "hash_critical": [
+    "CatSignerConfig",
     "CommitteeRef",
     "DisputableSignerConfig",
     "Escalation",
@@ -4686,6 +5037,7 @@
     "PriceDirection",
     "ResolutionSpec",
     "ResolutionSpecV2",
+    "ScalarPriceConfig",
     "SignerConfig",
     "WeightedKey",
     "WeightedKeyConfig"

@@ -286,6 +286,23 @@
         ]
       }
     },
+    "availability_reporter": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "reporter",
+            "type_": "address"
+          }
+        ],
+        "name": "availability_reporter",
+        "outputs": [
+          "bool"
+        ]
+      }
+    },
     "batch_count": {
       "kind": "function_v0",
       "spec": {
@@ -303,6 +320,33 @@
         "doc": "",
         "inputs": [],
         "name": "cancel_admin_transfer",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "clear_unavailable": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Clears only a flag this reporter previously raised. Admin flags are never removable through this entrypoint, even with reason `unavail`.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "reporter",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "trace_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "clear_unavailable",
         "outputs": [
           {
             "result": {
@@ -1460,6 +1504,33 @@
         ]
       }
     },
+    "report_unavailable": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Flags a trace whose bytes no gateway can serve. Only the reporter key registered by the admin may call this, and only with reason `unavail`.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "reporter",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "trace_id",
+            "type_": "u64"
+          }
+        ],
+        "name": "report_unavailable",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
     "retire_agent": {
       "kind": "function_v0",
       "spec": {
@@ -1625,6 +1696,33 @@
           }
         ],
         "name": "set_action_grace",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "set_availability_reporter": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Admin-managed allow-list. Disabling a reporter does not rewrite any flags it already raised; it only stops future toggles.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "reporter",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "enabled",
+            "type_": "bool"
+          }
+        ],
+        "name": "set_availability_reporter",
         "outputs": [
           {
             "result": {
@@ -2163,106 +2261,6 @@
             "result": {
               "error_type": "error",
               "ok_type": "bool"
-            }
-          }
-        ]
-      }
-    },
-    "availability_reporter": {
-      "kind": "function_v0",
-      "spec": {
-        "doc": "Whether `reporter` may raise availability flags (#325).",
-        "inputs": [
-          {
-            "doc": "",
-            "name": "reporter",
-            "type_": "address"
-          }
-        ],
-        "name": "availability_reporter",
-        "outputs": [
-          {
-            "bool": null
-          }
-        ]
-      }
-    },
-    "clear_unavailable": {
-      "kind": "function_v0",
-      "spec": {
-        "doc": "Clears only an active `unavail` flag raised by the calling reporter (#325).",
-        "inputs": [
-          {
-            "doc": "",
-            "name": "reporter",
-            "type_": "address"
-          },
-          {
-            "doc": "",
-            "name": "trace_id",
-            "type_": "u64"
-          }
-        ],
-        "name": "clear_unavailable",
-        "outputs": [
-          {
-            "result": {
-              "error_type": "error",
-              "ok_type": "void"
-            }
-          }
-        ]
-      }
-    },
-    "report_unavailable": {
-      "kind": "function_v0",
-      "spec": {
-        "doc": "Flags a trace whose content is unavailable, as a delegated reporter (#325).",
-        "inputs": [
-          {
-            "doc": "",
-            "name": "reporter",
-            "type_": "address"
-          },
-          {
-            "doc": "",
-            "name": "trace_id",
-            "type_": "u64"
-          }
-        ],
-        "name": "report_unavailable",
-        "outputs": [
-          {
-            "result": {
-              "error_type": "error",
-              "ok_type": "void"
-            }
-          }
-        ]
-      }
-    },
-    "set_availability_reporter": {
-      "kind": "function_v0",
-      "spec": {
-        "doc": "Admin allow-list for delegated availability reporters (#325).",
-        "inputs": [
-          {
-            "doc": "",
-            "name": "reporter",
-            "type_": "address"
-          },
-          {
-            "doc": "",
-            "name": "enabled",
-            "type_": "bool"
-          }
-        ],
-        "name": "set_availability_reporter",
-        "outputs": [
-          {
-            "result": {
-              "error_type": "error",
-              "ok_type": "void"
             }
           }
         ]
@@ -2845,13 +2843,8 @@
         "cases": [
           {
             "doc": "",
-            "name": "NotInitialized",
-            "value": 3001
-          },
-          {
-            "doc": "",
-            "name": "Unauthorized",
-            "value": 3002
+            "name": "ActionTooLong",
+            "value": 3029
           },
           {
             "doc": "",
@@ -2860,23 +2853,38 @@
           },
           {
             "doc": "",
+            "name": "AgentNotActive",
+            "value": 3028
+          },
+          {
+            "doc": "",
             "name": "AgentNotRegistered",
             "value": 3004
           },
           {
             "doc": "",
-            "name": "TraceNotFound",
-            "value": 3005
+            "name": "AlreadyRetired",
+            "value": 3037
+          },
+          {
+            "doc": "#299: Key already revoked and `compromised_since` cannot move later.",
+            "name": "AlreadyRevoked",
+            "value": 3048
+          },
+          {
+            "doc": "The same trace was toggled again before `AVAIL_MIN_TOGGLE_SECS` elapsed (#325).",
+            "name": "AvailabilityToggleTooSoon",
+            "value": 3059
           },
           {
             "doc": "",
-            "name": "EmptyAction",
-            "value": 3006
+            "name": "BatchNotFound",
+            "value": 3020
           },
           {
             "doc": "",
-            "name": "EmptyCid",
-            "value": 3007
+            "name": "CannotReactivateRevoked",
+            "value": 3013
           },
           {
             "doc": "`expected_seq` / `prev_trace_hash` don't extend the agent's chain head (#52).",
@@ -2889,24 +2897,29 @@
             "value": 3009
           },
           {
-            "doc": "Trace already backed an action (#50).",
-            "name": "TraceAlreadyConsumed",
-            "value": 3010
+            "doc": "",
+            "name": "CidTooLong",
+            "value": 3030
           },
           {
-            "doc": "`accept_admin`/`cancel_admin_transfer` called with nothing proposed.",
-            "name": "NoPendingAdmin",
-            "value": 3011
+            "doc": "`set_default_consumer` or `bind_trace_consumer` called with a consumer the agent has not yet authorised.",
+            "name": "ConsumerGrantRequired",
+            "value": 3045
           },
           {
-            "doc": "A proposed admin handover was not accepted within its `expires_at`.",
-            "name": "PendingAdminExpired",
-            "value": 3012
+            "doc": "`consume_trace` called by a consumer the publishing agent never granted.",
+            "name": "ConsumerNotAuthorized",
+            "value": 3043
           },
           {
             "doc": "",
-            "name": "CannotReactivateRevoked",
-            "value": 3013
+            "name": "EmptyAction",
+            "value": 3006
+          },
+          {
+            "doc": "",
+            "name": "EmptyCid",
+            "value": 3007
           },
           {
             "doc": "",
@@ -2915,53 +2928,13 @@
           },
           {
             "doc": "",
-            "name": "InvalidEffectiveTime",
-            "value": 3015
-          },
-          {
-            "doc": "",
-            "name": "UnknownMarket",
-            "value": 3016
-          },
-          {
-            "doc": "",
-            "name": "MarketRequired",
-            "value": 3017
-          },
-          {
-            "doc": "",
-            "name": "ProposalMustUseNoMarket",
-            "value": 3018
-          },
-          {
-            "doc": "",
-            "name": "UseCanonicalAction",
-            "value": 3019
-          },
-          {
-            "doc": "",
-            "name": "BatchNotFound",
-            "value": 3020
-          },
-          {
-            "doc": "",
             "name": "InvalidBatch",
             "value": 3021
           },
           {
             "doc": "",
-            "name": "InvalidProof",
-            "value": 3022
-          },
-          {
-            "doc": "",
-            "name": "TooManyKeys",
-            "value": 3023
-          },
-          {
-            "doc": "",
-            "name": "KeyAlreadyBound",
-            "value": 3024
+            "name": "InvalidEffectiveTime",
+            "value": 3015
           },
           {
             "doc": "",
@@ -2970,123 +2943,23 @@
           },
           {
             "doc": "",
+            "name": "InvalidProof",
+            "value": 3022
+          },
+          {
+            "doc": "",
             "name": "InvalidSignature",
             "value": 3026
           },
           {
             "doc": "",
-            "name": "TraceNotSigned",
-            "value": 3027
+            "name": "KeyAlreadyBound",
+            "value": 3024
           },
           {
-            "doc": "",
-            "name": "AgentNotActive",
-            "value": 3028
-          },
-          {
-            "doc": "",
-            "name": "ActionTooLong",
-            "value": 3029
-          },
-          {
-            "doc": "",
-            "name": "CidTooLong",
-            "value": 3030
-          },
-          {
-            "doc": "",
-            "name": "PageTooLarge",
-            "value": 3031
-          },
-          {
-            "doc": "",
-            "name": "TraceFlagged",
-            "value": 3032
-          },
-          {
-            "doc": "",
-            "name": "TraceTooOld",
-            "value": 3033
-          },
-          {
-            "doc": "",
-            "name": "TraceDecisionMissing",
-            "value": 3034
-          },
-          {
-            "doc": "",
-            "name": "TraceAgentMismatch",
-            "value": 3035
-          },
-          {
-            "doc": "",
-            "name": "TraceMismatch",
-            "value": 3036
-          },
-          {
-            "doc": "",
-            "name": "AlreadyRetired",
-            "value": 3037
-          },
-          {
-            "doc": "",
-            "name": "NotRetired",
-            "value": 3038
-          },
-          {
-            "doc": "",
-            "name": "SigningKeyNotFound",
-            "value": 3039
-          },
-          {
-            "doc": "",
-            "name": "TooManySigningKeys",
-            "value": 3040
-          },
-          {
-            "doc": "",
-            "name": "SigningKeyAlreadyBound",
-            "value": 3041
-          },
-          {
-            "doc": "`authorize_consumer` called after agent has reached MAX_AGENT_CONSUMERS.",
-            "name": "TooManyConsumers",
-            "value": 3042
-          },
-          {
-            "doc": "`consume_trace` called by a consumer the publishing agent never granted.",
-            "name": "ConsumerNotAuthorized",
-            "value": 3043
-          },
-          {
-            "doc": "`consume_trace` called by a consumer other than the one the trace is bound to.",
-            "name": "TraceBoundElsewhere",
-            "value": 3044
-          },
-          {
-            "doc": "`set_default_consumer` or `bind_trace_consumer` called with a consumer the agent has not yet authorised.",
-            "name": "ConsumerGrantRequired",
-            "value": 3045
-          },
-          {
-            "doc": "`bind_trace_consumer` called on a trace that already has a binding.",
-            "name": "TraceAlreadyBound",
-            "value": 3046
-          },
-          {
-            "doc": "`grant_consumer_legacy` called after scoping has been enabled.",
-            "name": "ScopingAlreadyEnabled",
-            "value": 3047
-          },
-          {
-            "doc": "#299: Key already revoked and `compromised_since` cannot move later.",
-            "name": "AlreadyRevoked",
-            "value": 3048
-          },
-          {
-            "doc": "#329: an archivist call asked to extend more entries than one call allows.",
-            "name": "TooManyEntries",
-            "value": 3049
+            "doc": "The `Other` allow-list is full, or a grace above the maximum.",
+            "name": "LimitExceeded",
+            "value": 3056
           },
           {
             "doc": "Buy/Sell on a market that is not open, or past `close_time + grace`.",
@@ -3094,9 +2967,39 @@
             "value": 3050
           },
           {
+            "doc": "Resolve (or CreateMarket after close) at the wrong time.",
+            "name": "MarketNotClosed",
+            "value": 3054
+          },
+          {
             "doc": "Redeem/ClaimRemainder on a market that is still open.",
             "name": "MarketNotFinal",
             "value": 3051
+          },
+          {
+            "doc": "",
+            "name": "MarketRequired",
+            "value": 3017
+          },
+          {
+            "doc": "`accept_admin`/`cancel_admin_transfer` called with nothing proposed.",
+            "name": "NoPendingAdmin",
+            "value": 3011
+          },
+          {
+            "doc": "The trace has no active reporter-owned `unavail` flag (#325).",
+            "name": "NotAvailabilityFlag",
+            "value": 3058
+          },
+          {
+            "doc": "Caller is not an admin-registered availability reporter (#325).",
+            "name": "NotAvailabilityReporter",
+            "value": 3057
+          },
+          {
+            "doc": "",
+            "name": "NotInitialized",
+            "value": 3001
           },
           {
             "doc": "CreateMarket by an agent that neither created the market nor acts through a registered consumer that did.",
@@ -3109,9 +3012,119 @@
             "value": 3053
           },
           {
-            "doc": "Resolve (or CreateMarket after close) at the wrong time.",
-            "name": "MarketNotClosed",
-            "value": 3054
+            "doc": "",
+            "name": "NotRetired",
+            "value": 3038
+          },
+          {
+            "doc": "",
+            "name": "PageTooLarge",
+            "value": 3031
+          },
+          {
+            "doc": "A proposed admin handover was not accepted within its `expires_at`.",
+            "name": "PendingAdminExpired",
+            "value": 3012
+          },
+          {
+            "doc": "",
+            "name": "ProposalMustUseNoMarket",
+            "value": 3018
+          },
+          {
+            "doc": "`grant_consumer_legacy` called after scoping has been enabled.",
+            "name": "ScopingAlreadyEnabled",
+            "value": 3047
+          },
+          {
+            "doc": "",
+            "name": "SigningKeyAlreadyBound",
+            "value": 3041
+          },
+          {
+            "doc": "",
+            "name": "SigningKeyNotFound",
+            "value": 3039
+          },
+          {
+            "doc": "`authorize_consumer` called after agent has reached MAX_AGENT_CONSUMERS.",
+            "name": "TooManyConsumers",
+            "value": 3042
+          },
+          {
+            "doc": "#329: an archivist call asked to extend more entries than one call allows.",
+            "name": "TooManyEntries",
+            "value": 3049
+          },
+          {
+            "doc": "",
+            "name": "TooManyKeys",
+            "value": 3023
+          },
+          {
+            "doc": "",
+            "name": "TooManySigningKeys",
+            "value": 3040
+          },
+          {
+            "doc": "",
+            "name": "TraceAgentMismatch",
+            "value": 3035
+          },
+          {
+            "doc": "`bind_trace_consumer` called on a trace that already has a binding.",
+            "name": "TraceAlreadyBound",
+            "value": 3046
+          },
+          {
+            "doc": "Trace already backed an action (#50).",
+            "name": "TraceAlreadyConsumed",
+            "value": 3010
+          },
+          {
+            "doc": "`consume_trace` called by a consumer other than the one the trace is bound to.",
+            "name": "TraceBoundElsewhere",
+            "value": 3044
+          },
+          {
+            "doc": "",
+            "name": "TraceDecisionMissing",
+            "value": 3034
+          },
+          {
+            "doc": "",
+            "name": "TraceFlagged",
+            "value": 3032
+          },
+          {
+            "doc": "",
+            "name": "TraceMismatch",
+            "value": 3036
+          },
+          {
+            "doc": "",
+            "name": "TraceNotFound",
+            "value": 3005
+          },
+          {
+            "doc": "",
+            "name": "TraceNotSigned",
+            "value": 3027
+          },
+          {
+            "doc": "",
+            "name": "TraceTooOld",
+            "value": 3033
+          },
+          {
+            "doc": "",
+            "name": "Unauthorized",
+            "value": 3002
+          },
+          {
+            "doc": "",
+            "name": "UnknownMarket",
+            "value": 3016
           },
           {
             "doc": "`Other(Symbol)` that is not on the admin allow-list.",
@@ -3119,24 +3132,9 @@
             "value": 3055
           },
           {
-            "doc": "The `Other` allow-list is full, or a grace above the maximum.",
-            "name": "LimitExceeded",
-            "value": 3056
-          },
-          {
-            "doc": "Caller is not an admin-registered availability reporter (#325).",
-            "name": "NotAvailabilityReporter",
-            "value": 3057
-          },
-          {
-            "doc": "The trace has no active reporter-owned `unavail` flag (#325).",
-            "name": "NotAvailabilityFlag",
-            "value": 3058
-          },
-          {
-            "doc": "The same trace was toggled again before AVAIL_MIN_TOGGLE_SECS elapsed (#325).",
-            "name": "AvailabilityToggleTooSoon",
-            "value": 3059
+            "doc": "",
+            "name": "UseCanonicalAction",
+            "value": 3019
           }
         ],
         "doc": "",
@@ -3360,6 +3358,32 @@
         ],
         "prefix_topics": [
           "agent_signing_key_retired"
+        ]
+      }
+    },
+    "AvailabilityReporterSet": {
+      "kind": "event_v0",
+      "spec": {
+        "data_format": "map",
+        "doc": "#325: admin-managed allow-list of delegated availability reporters.",
+        "lib": "",
+        "name": "AvailabilityReporterSet",
+        "params": [
+          {
+            "doc": "",
+            "location": "topic_list",
+            "name": "reporter",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "enabled",
+            "type_": "bool"
+          }
+        ],
+        "prefix_topics": [
+          "availability_reporter_set"
         ]
       }
     },
@@ -3732,32 +3756,6 @@
         ],
         "prefix_topics": [
           "trace_unflagged"
-        ]
-      }
-    },
-    "AvailabilityReporterSet": {
-      "kind": "event_v0",
-      "spec": {
-        "data_format": "map",
-        "doc": "",
-        "lib": "",
-        "name": "AvailabilityReporterSet",
-        "params": [
-          {
-            "doc": "",
-            "location": "topic_list",
-            "name": "reporter",
-            "type_": "address"
-          },
-          {
-            "doc": "",
-            "location": "data",
-            "name": "enabled",
-            "type_": "bool"
-          }
-        ],
-        "prefix_topics": [
-          "availability_reporter_set"
         ]
       }
     }

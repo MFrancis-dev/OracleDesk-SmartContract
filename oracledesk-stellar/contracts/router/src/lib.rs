@@ -316,7 +316,7 @@ impl Router {
         let cfg = Self::load_config(&env)?;
         let (_, treasury) = Self::live_wiring(&env, &cfg)?;
         let resolution_hash = spec_v2_hash(&env, &spec_v2);
-        let mut args: SorobanVec<Val> = soroban_sdk::vec![
+        let args: SorobanVec<Val> = soroban_sdk::vec![
             &env,
             agent.into_val(&env),
             question_hash.into_val(&env),
@@ -410,7 +410,10 @@ impl Router {
         let cfg = Self::load_config(&env)?;
         Self::verify_envelope(&env, &cfg, &spec_v2)?;
         let (resolver, _) = Self::live_wiring(&env, &cfg)?;
-        ResolverClient::new(&env, &resolver).register_spec_v2(&market_id, &spec_v2);
+        match ResolverClient::new(&env, &resolver).try_register_spec_v2(&market_id, &spec_v2) {
+            Ok(Ok(())) => {}
+            _ => return Err(Error::InvalidConfig),
+        }
         Self::assert_rule_kind(&env, &resolver, market_id, &spec_v2)
     }
 
@@ -644,7 +647,10 @@ impl Router {
             &initial_yes_bps,
         );
 
-        ResolverClient::new(env, &resolver).register_spec_v2(&market_id, spec_v2);
+        match ResolverClient::new(env, &resolver).try_register_spec_v2(&market_id, spec_v2) {
+            Ok(Ok(())) => {}
+            _ => return Err(Error::InvalidConfig),
+        }
         Self::assert_rule_kind(env, &resolver, market_id, spec_v2)?;
 
         MarketCreatedAndRevealed {
@@ -727,12 +733,7 @@ impl Router {
     /// publish by the same agent makes the registry reject the whole call with
     /// `ChainHeadMismatch`, so a successful read cannot describe a different
     /// publish than the one this invocation just made.
-    fn chain_seq(
-        env: &Env,
-        registry: &Address,
-        author: &Address,
-        chained: bool,
-    ) -> Option<u64> {
+    fn chain_seq(env: &Env, registry: &Address, author: &Address, chained: bool) -> Option<u64> {
         if !chained {
             return None;
         }
@@ -791,6 +792,8 @@ impl Router {
             ResolutionSpec::SignersDisputable(_) => RuleKind::SignersDisputable,
             ResolutionSpec::Committee(_) => RuleKind::Committee,
             ResolutionSpec::Hybrid(_) => RuleKind::Hybrid,
+            ResolutionSpec::CategoricalSigners(_) => RuleKind::Signers,
+            ResolutionSpec::Scalar(_) => RuleKind::Price,
             // The resolver's `rule_kind` reports no kind for HybridV2, so the
             // comparison in `assert_rule_kind` fails (`RuleMismatch`).
             ResolutionSpec::HybridV2(_) => RuleKind::Hybrid,

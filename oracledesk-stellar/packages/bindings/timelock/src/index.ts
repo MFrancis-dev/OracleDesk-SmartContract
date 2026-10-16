@@ -49,7 +49,12 @@ export const Errors = {
   /**
    * A scheduled self-call to a function the timelock cannot apply itself.
    */
-  13: {message:"SelfCallUnsupported"}
+  13: {message:"SelfCallUnsupported"},
+  14: {message:"EmergencyRuleExpired"},
+  15: {message:"EmergencyArgsRejected"},
+  16: {message:"EmergencyRateLimited"},
+  17: {message:"InvalidEmergencyRule"},
+  18: {message:"TooManyEmergencyRules"}
 }
 
 
@@ -60,7 +65,7 @@ export interface Roles {
   proposer: string;
 }
 
-export type DataKey = {tag: "Admin", values: void} | {tag: "PendingAdmin", values: void} | {tag: "PendingAdminAt", values: void} | {tag: "Roles", values: void} | {tag: "DefaultDelay", values: void} | {tag: "Delay", values: readonly [string, string]} | {tag: "NextId", values: void} | {tag: "Op", values: readonly [u64]};
+export type DataKey = {tag: "Admin", values: void} | {tag: "PendingAdmin", values: void} | {tag: "PendingAdminAt", values: void} | {tag: "Roles", values: void} | {tag: "DefaultDelay", values: void} | {tag: "Delay", values: readonly [string, string]} | {tag: "NextId", values: void} | {tag: "Op", values: readonly [u64]} | {tag: "EmergencyRule", values: readonly [string, string]} | {tag: "EmergencyUse", values: readonly [string, string]} | {tag: "EmergencyRuleCount", values: void} | {tag: "EmergencyRuleAt", values: readonly [u32]};
 
 
 
@@ -76,6 +81,25 @@ export interface Operation {
   fn_name: string;
   proposer: string;
   target: string;
+}
+
+
+export interface EmergencyUse {
+  count: u32;
+  total: u64;
+  window_start: u64;
+}
+
+export type ArgConstraint = {tag: "Any", values: void} | {tag: "BoolEq", values: readonly [boolean]} | {tag: "U64Any", values: void} | {tag: "U32Eq", values: readonly [u32]} | {tag: "UnitVariant", values: readonly [string]} | {tag: "AddressEq", values: readonly [string]};
+
+
+export interface EmergencyRule {
+  args: Array<ArgConstraint>;
+  expires_at: u64;
+  fn_name: string;
+  max_uses: u32;
+  target: string;
+  window_secs: u64;
 }
 
 
@@ -160,6 +184,11 @@ export interface Client {
   default_delay: (options?: MethodOptions) => Promise<AssembledTransaction<u64>>
 
   /**
+   * Construct and simulate a emergency_use transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   */
+  emergency_use: ({target, fn_name}: {target: string, fn_name: string}, options?: MethodOptions) => Promise<AssembledTransaction<Option<EmergencyUse>>>
+
+  /**
    * Construct and simulate a pending_admin transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    */
   pending_admin: (options?: MethodOptions) => Promise<AssembledTransaction<Option<string>>>
@@ -168,6 +197,16 @@ export interface Client {
    * Construct and simulate a propose_admin transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    */
   propose_admin: ({new_admin}: {new_admin: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
+   * Construct and simulate a emergency_rule transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   */
+  emergency_rule: ({target, fn_name}: {target: string, fn_name: string}, options?: MethodOptions) => Promise<AssembledTransaction<Option<EmergencyRule>>>
+
+  /**
+   * Construct and simulate a emergency_rules transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   */
+  emergency_rules: (options?: MethodOptions) => Promise<AssembledTransaction<Array<EmergencyRule>>>
 
   /**
    * Construct and simulate a operation_count transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -183,9 +222,28 @@ export interface Client {
   set_default_delay: ({delay}: {delay: u64}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
 
   /**
+   * Construct and simulate a set_emergency_rule transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Applies an emergency rule. This entrypoint is only callable by a
+   * scheduled self-call on the timelock contract.
+   */
+  set_emergency_rule: ({rule}: {rule: EmergencyRule}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
+   * Construct and simulate a renew_emergency_rule transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   */
+  renew_emergency_rule: ({target, fn_name, expires_at}: {target: string, fn_name: string, expires_at: u64}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
    * Construct and simulate a cancel_admin_transfer transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    */
   cancel_admin_transfer: (options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
+   * Construct and simulate a remove_emergency_rule transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Removes a rule immediately. Only the canceller or admin may narrow
+   * emergency permissions this way.
+   */
+  remove_emergency_rule: ({target, fn_name}: {target: string, fn_name: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
 
 }
 export class Client extends ContractClient {
@@ -207,23 +265,15 @@ export class Client extends ContractClient {
   }
   constructor(public readonly options: ContractClientOptions) {
     super(
-      new ContractSpec([ "AAAABAAAAAAAAAAAAAAABUVycm9yAAAAAAAADQAAAAAAAAAOTm90SW5pdGlhbGl6ZWQAAAAAAAEAAAAAAAAADFVuYXV0aG9yaXplZAAAAAIAAAAAAAAADUludmFsaWRDb25maWcAAAAAAAADAAAAAAAAABFPcGVyYXRpb25Ob3RGb3VuZAAAAAAAAAQAAAAAAAAAEU9wZXJhdGlvbk5vdFJlYWR5AAAAAAAABQAAAAAAAAAQT3BlcmF0aW9uRXhwaXJlZAAAAAYAAAAAAAAAE09wZXJhdGlvbk5vdFBlbmRpbmcAAAAABwAAAAAAAAATRW1lcmdlbmN5Tm90QWxsb3dlZAAAAAAIAAAAAAAAAA9EZWxheU91dE9mUmFuZ2UAAAAACQAAAAAAAAAaRmxvb3JSYWlzZVJlcXVpcmVzVGltZWxvY2sAAAAAAAoAAAAAAAAADk5vUGVuZGluZ0FkbWluAAAAAAALAAAAAAAAABRBZG1pblRyYW5zZmVyRXhwaXJlZAAAAAwAAABFQSBzY2hlZHVsZWQgc2VsZi1jYWxsIHRvIGEgZnVuY3Rpb24gdGhlIHRpbWVsb2NrIGNhbm5vdCBhcHBseSBpdHNlbGYuAAAAAAAAE1NlbGZDYWxsVW5zdXBwb3J0ZWQAAAAADQ==",
+      new ContractSpec([ "AAAABAAAAAAAAAAAAAAABUVycm9yAAAAAAAAEgAAAAAAAAAOTm90SW5pdGlhbGl6ZWQAAAAAAAEAAAAAAAAADFVuYXV0aG9yaXplZAAAAAIAAAAAAAAADUludmFsaWRDb25maWcAAAAAAAADAAAAAAAAABFPcGVyYXRpb25Ob3RGb3VuZAAAAAAAAAQAAAAAAAAAEU9wZXJhdGlvbk5vdFJlYWR5AAAAAAAABQAAAAAAAAAQT3BlcmF0aW9uRXhwaXJlZAAAAAYAAAAAAAAAE09wZXJhdGlvbk5vdFBlbmRpbmcAAAAABwAAAAAAAAATRW1lcmdlbmN5Tm90QWxsb3dlZAAAAAAIAAAAAAAAAA9EZWxheU91dE9mUmFuZ2UAAAAACQAAAAAAAAAaRmxvb3JSYWlzZVJlcXVpcmVzVGltZWxvY2sAAAAAAAoAAAAAAAAADk5vUGVuZGluZ0FkbWluAAAAAAALAAAAAAAAABRBZG1pblRyYW5zZmVyRXhwaXJlZAAAAAwAAABFQSBzY2hlZHVsZWQgc2VsZi1jYWxsIHRvIGEgZnVuY3Rpb24gdGhlIHRpbWVsb2NrIGNhbm5vdCBhcHBseSBpdHNlbGYuAAAAAAAAE1NlbGZDYWxsVW5zdXBwb3J0ZWQAAAAADQAAAAAAAAAURW1lcmdlbmN5UnVsZUV4cGlyZWQAAAAOAAAAAAAAABVFbWVyZ2VuY3lBcmdzUmVqZWN0ZWQAAAAAAAAPAAAAAAAAABRFbWVyZ2VuY3lSYXRlTGltaXRlZAAAABAAAAAAAAAAFEludmFsaWRFbWVyZ2VuY3lSdWxlAAAAEQAAAAAAAAAVVG9vTWFueUVtZXJnZW5jeVJ1bGVzAAAAAAAAEg==",
         "AAAAAQAAAAAAAAAAAAAABVJvbGVzAAAAAAAABAAAAAAAAAAJY2FuY2VsbGVyAAAAAAAAEwAAAAAAAAAJZW1lcmdlbmN5AAAAAAAD6AAAABMAAAAAAAAACGV4ZWN1dG9yAAAD6AAAABMAAAAAAAAACHByb3Bvc2VyAAAAEw==",
-        "AAAAAgAAAAAAAAAAAAAAB0RhdGFLZXkAAAAACAAAAAAAAAAAAAAABUFkbWluAAAAAAAAAAAAAAAAAAAMUGVuZGluZ0FkbWluAAAAAAAAAAAAAAAOUGVuZGluZ0FkbWluQXQAAAAAAAAAAAAAAAAABVJvbGVzAAAAAAAAAAAAAAAAAAAMRGVmYXVsdERlbGF5AAAAAQAAAAAAAAAFRGVsYXkAAAAAAAACAAAAEwAAABEAAAAAAAAAAAAAAAZOZXh0SWQAAAAAAAEAAAAAAAAAAk9wAAAAAAABAAAABg==",
-        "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",
+        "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",
         "AAAAAAAAAAAAAAAFYWRtaW4AAAAAAAAAAAAAAQAAA+kAAAATAAAAAw==",
         "AAAAAAAAAAAAAAAFcm9sZXMAAAAAAAAAAAAAAQAAA+kAAAfQAAAABVJvbGVzAAAAAAAAAw==",
         "AAAAAAAAAENDYW5jZWxzIGEgcGVuZGluZyBvcGVyYXRpb24uIE9ubHkgdGhlIGNhbmNlbGxlciByb2xlIG1heSBjYWxsIHRoaXMuAAAAAAZjYW5jZWwAAAAAAAEAAAAAAAAAAmlkAAAAAAAGAAAAAQAAA+kAAAACAAAAAw==",
+        "AAAABQAAAAAAAAAAAAAACERlbGF5U2V0AAAAAQAAAAlkZWxheV9zZXQAAAAAAAADAAAAAAAAAAZ0YXJnZXQAAAAAABMAAAAAAAAAAAAAAAdmbl9uYW1lAAAAABEAAAAAAAAAAAAAAAVkZWxheQAAAAAAAAYAAAAAAAAAAg==",
+        "AAAABQAAAAAAAAAAAAAACFJvbGVzU2V0AAAAAQAAAAlyb2xlc19zZXQAAAAAAAAEAAAAAAAAAAhwcm9wb3NlcgAAABMAAAAAAAAAAAAAAAljYW5jZWxsZXIAAAAAAAATAAAAAAAAAAAAAAAIZXhlY3V0b3IAAAPoAAAAEwAAAAAAAAAAAAAACWVtZXJnZW5jeQAAAAAAA+gAAAATAAAAAAAAAAI=",
+        "AAAAAQAAAGFBIHNjaGVkdWxlZCBjYWxsLiBJdCBleGlzdHMgaW4gc3RvcmFnZSBvbmx5IHdoaWxlIHBlbmRpbmc7IGBleGVjdXRlYCBhbmQKYGNhbmNlbGAgYm90aCByZW1vdmUgaXQuAAAAAAAAAAAAAAlPcGVyYXRpb24AAAAAAAAGAAAAAAAAAARhcmdzAAAD6gAAAAAAAAAAAAAAA2V0YQAAAAAGAAAAAAAAAAdleHBpcmVzAAAAAAYAAAAAAAAAB2ZuX25hbWUAAAAAEQAAAAAAAAAIcHJvcG9zZXIAAAATAAAAAAAAAAZ0YXJnZXQAAAAAABM=",
         "AAAAAAAAAGhFeGVjdXRlcyBhIGR1ZSBvcGVyYXRpb24uIENhbGxhYmxlIGJ5IHRoZSBjb25maWd1cmVkIGBleGVjdXRvcmAsIG9yIGJ5CmFueW9uZSB3aGVuIGBleGVjdXRvcmAgaXMgYE5vbmVgLgAAAAdleGVjdXRlAAAAAAEAAAAAAAAAAmlkAAAAAAAGAAAAAQAAA+kAAAACAAAAAw==",
         "AAAAAAAAAKdTY2hlZHVsZXMgYHRhcmdldC5mbl9uYW1lKGFyZ3MpYC4gVGhlIHByb3Bvc2VyIG11c3QgaG9sZCB0aGUgcHJvcG9zZXIKcm9sZTsgdGhlIGVmZmVjdGl2ZSBkZWxheSBpcyB0aGUgbGFyZ2VyIG9mIHRoZSBnbG9iYWwgZmxvb3IgYW5kIGFueQpgKHRhcmdldCwgZm5fbmFtZSlgIG92ZXJyaWRlLgAAAAAIc2NoZWR1bGUAAAADAAAAAAAAAAZ0YXJnZXQAAAAAABMAAAAAAAAAB2ZuX25hbWUAAAAAEQAAAAAAAAAEYXJncwAAA+oAAAAAAAAAAQAAA+kAAAAGAAAAAw==",
         "AAAAAAAAAD1UaGUgZGVsYXkgYSBjYWxsIHRvIGAodGFyZ2V0LCBmbl9uYW1lKWAgd291bGQgd2FpdCByaWdodCBub3cuAAAAAAAACWRlbGF5X2ZvcgAAAAAAAAIAAAAAAAAABnRhcmdldAAAAAAAEwAAAAAAAAAHZm5fbmFtZQAAAAARAAAAAQAAAAY=",
@@ -231,14 +281,31 @@ export class Client extends ContractClient {
         "AAAAAAAAAAAAAAAJb3BlcmF0aW9uAAAAAAAAAQAAAAAAAAACaWQAAAAAAAYAAAABAAAD6AAAB9AAAAAJT3BlcmF0aW9uAAAA",
         "AAAAAAAAADRTZXRzIG9yIGNsZWFycyBhIGAodGFyZ2V0LCBmbl9uYW1lKWAgZGVsYXkgb3ZlcnJpZGUuAAAACXNldF9kZWxheQAAAAAAAAMAAAAAAAAABnRhcmdldAAAAAAAEwAAAAAAAAAHZm5fbmFtZQAAAAARAAAAAAAAAAVkZWxheQAAAAAAA+gAAAAGAAAAAQAAA+kAAAACAAAAAw==",
         "AAAAAAAAAHlTZXRzIHRoZSByb2xlcy4gQWRtaW4gYWN0aW9uIChyZWRpcmVjdCBpdCB0aHJvdWdoIGBzY2hlZHVsZWAgaW4KcHJvZHVjdGlvbiBzbyBvcGVyYXRvcnMgY2Fubm90IHNpbGVudGx5IHN3YXAgZWFjaCBvdGhlcikuAAAAAAAACXNldF9yb2xlcwAAAAAAAAQAAAAAAAAACHByb3Bvc2VyAAAAEwAAAAAAAAAJY2FuY2VsbGVyAAAAAAAAEwAAAAAAAAAIZXhlY3V0b3IAAAPoAAAAEwAAAAAAAAAJZW1lcmdlbmN5AAAAAAAD6AAAABMAAAABAAAD6QAAAAIAAAAD",
+        "AAAAAQAAAAAAAAAAAAAADEVtZXJnZW5jeVVzZQAAAAMAAAAAAAAABWNvdW50AAAAAAAABAAAAAAAAAAFdG90YWwAAAAAAAAGAAAAAAAAAAx3aW5kb3dfc3RhcnQAAAAG",
+        "AAAAAgAAAAAAAAAAAAAADUFyZ0NvbnN0cmFpbnQAAAAAAAAGAAAAAAAAAAAAAAADQW55AAAAAAEAAAAAAAAABkJvb2xFcQAAAAAAAQAAAAEAAAAAAAAAAAAAAAZVNjRBbnkAAAAAAAEAAAAAAAAABVUzMkVxAAAAAAAAAQAAAAQAAAABAAAAAAAAAAtVbml0VmFyaWFudAAAAAABAAAAEQAAAAEAAAAAAAAACUFkZHJlc3NFcQAAAAAAAAEAAAAT",
+        "AAAAAQAAAAAAAAAAAAAADUVtZXJnZW5jeVJ1bGUAAAAAAAAGAAAAAAAAAARhcmdzAAAD6gAAB9AAAAANQXJnQ29uc3RyYWludAAAAAAAAAAAAAAKZXhwaXJlc19hdAAAAAAABgAAAAAAAAAHZm5fbmFtZQAAAAARAAAAAAAAAAhtYXhfdXNlcwAAAAQAAAAAAAAABnRhcmdldAAAAAAAEwAAAAAAAAALd2luZG93X3NlY3MAAAAABg==",
         "AAAAAAAAAAAAAAAMYWNjZXB0X2FkbWluAAAAAAAAAAEAAAPpAAAAAgAAAAM=",
         "AAAAAAAAAAAAAAANX19jb25zdHJ1Y3RvcgAAAAAAAAYAAAAAAAAABWFkbWluAAAAAAAAEwAAAAAAAAAIcHJvcG9zZXIAAAATAAAAAAAAAAljYW5jZWxsZXIAAAAAAAATAAAAAAAAAAhleGVjdXRvcgAAA+gAAAATAAAAAAAAAAllbWVyZ2VuY3kAAAAAAAPoAAAAEwAAAAAAAAANZGVmYXVsdF9kZWxheQAAAAAAAAYAAAAA",
         "AAAAAAAAAAAAAAANZGVmYXVsdF9kZWxheQAAAAAAAAAAAAABAAAABg==",
+        "AAAAAAAAAAAAAAANZW1lcmdlbmN5X3VzZQAAAAAAAAIAAAAAAAAABnRhcmdldAAAAAAAEwAAAAAAAAAHZm5fbmFtZQAAAAARAAAAAQAAA+gAAAfQAAAADEVtZXJnZW5jeVVzZQ==",
         "AAAAAAAAAAAAAAANcGVuZGluZ19hZG1pbgAAAAAAAAAAAAABAAAD6AAAABM=",
         "AAAAAAAAAAAAAAANcHJvcG9zZV9hZG1pbgAAAAAAAAEAAAAAAAAACW5ld19hZG1pbgAAAAAAABMAAAABAAAD6QAAAAIAAAAD",
+        "AAAABQAAAAAAAAAAAAAAD0RlZmF1bHREZWxheVNldAAAAAABAAAAEWRlZmF1bHRfZGVsYXlfc2V0AAAAAAAAAQAAAAAAAAAFZGVsYXkAAAAAAAAGAAAAAAAAAAI=",
+        "AAAAAAAAAAAAAAAOZW1lcmdlbmN5X3J1bGUAAAAAAAIAAAAAAAAABnRhcmdldAAAAAAAEwAAAAAAAAAHZm5fbmFtZQAAAAARAAAAAQAAA+gAAAfQAAAADUVtZXJnZW5jeVJ1bGUAAAA=",
+        "AAAABQAAAAAAAAAAAAAAEEFkbWluVHJhbnNmZXJyZWQAAAABAAAAEWFkbWluX3RyYW5zZmVycmVkAAAAAAAAAgAAAAAAAAADb2xkAAAAABMAAAAAAAAAAAAAAANuZXcAAAAAEwAAAAAAAAAC",
+        "AAAAAAAAAAAAAAAPZW1lcmdlbmN5X3J1bGVzAAAAAAAAAAABAAAD6gAAB9AAAAANRW1lcmdlbmN5UnVsZQAAAA==",
         "AAAAAAAAAAAAAAAPb3BlcmF0aW9uX2NvdW50AAAAAAAAAAABAAAABg==",
+        "AAAABQAAAAAAAAAAAAAAEUVtZXJnZW5jeUV4ZWN1dGVkAAAAAAAAAQAAABJlbWVyZ2VuY3lfZXhlY3V0ZWQAAAAAAAUAAAAAAAAABnRhcmdldAAAAAAAEwAAAAAAAAAAAAAAB2ZuX25hbWUAAAAAEQAAAAAAAAAAAAAABGFyZ3MAAAPqAAAAAAAAAAAAAAAAAAAABWNvdW50AAAAAAAABAAAAAAAAAAAAAAABXRvdGFsAAAAAAAABgAAAAAAAAAC",
+        "AAAABQAAAAAAAAAAAAAAEU9wZXJhdGlvbkV4ZWN1dGVkAAAAAAAAAQAAABJvcGVyYXRpb25fZXhlY3V0ZWQAAAAAAAEAAAAAAAAAAmlkAAAAAAAGAAAAAQAAAAI=",
+        "AAAABQAAAAAAAAAAAAAAEk9wZXJhdGlvbkNhbmNlbGxlZAAAAAAAAQAAABNvcGVyYXRpb25fY2FuY2VsbGVkAAAAAAEAAAAAAAAAAmlkAAAAAAAGAAAAAQAAAAI=",
+        "AAAABQAAAAAAAAAAAAAAEk9wZXJhdGlvblNjaGVkdWxlZAAAAAAAAQAAABNvcGVyYXRpb25fc2NoZWR1bGVkAAAAAAQAAAAAAAAAAmlkAAAAAAAGAAAAAQAAAAAAAAAGdGFyZ2V0AAAAAAATAAAAAAAAAAAAAAAHZm5fbmFtZQAAAAARAAAAAAAAAAAAAAADZXRhAAAAAAYAAAAAAAAAAg==",
         "AAAAAAAAAMpTZXRzIHRoZSBnbG9iYWwgZGVsYXkgZmxvb3IuIEluY3JlYXNpbmcgaXQgbXVzdCBnbyB0aHJvdWdoIHRoZSB0aW1lbG9jawppdHNlbGYgKHNjaGVkdWxlIGEgc2VsZi1jYWxsKSwgc28gYW4gb3BlcmF0b3IgY2Fubm90IHF1aWV0bHkgZXh0ZW5kCmV2ZXJ5IGluLWZsaWdodCBkZWxheTsgZGVjcmVhc2luZyBpdCBpcyBhIG5vcm1hbCBhZG1pbiBhY3Rpb24uAAAAAAARc2V0X2RlZmF1bHRfZGVsYXkAAAAAAAABAAAAAAAAAAVkZWxheQAAAAAAAAYAAAABAAAD6QAAAAIAAAAD",
-        "AAAAAAAAAAAAAAAVY2FuY2VsX2FkbWluX3RyYW5zZmVyAAAAAAAAAAAAAAEAAAPpAAAAAgAAAAM=" ]),
+        "AAAAAAAAAG5BcHBsaWVzIGFuIGVtZXJnZW5jeSBydWxlLiBUaGlzIGVudHJ5cG9pbnQgaXMgb25seSBjYWxsYWJsZSBieSBhCnNjaGVkdWxlZCBzZWxmLWNhbGwgb24gdGhlIHRpbWVsb2NrIGNvbnRyYWN0LgAAAAAAEnNldF9lbWVyZ2VuY3lfcnVsZQAAAAAAAQAAAAAAAAAEcnVsZQAAB9AAAAANRW1lcmdlbmN5UnVsZQAAAAAAAAEAAAPpAAAAAgAAAAM=",
+        "AAAABQAAAAAAAAAAAAAAFUFkbWluVHJhbnNmZXJQcm9wb3NlZAAAAAAAAAEAAAAXYWRtaW5fdHJhbnNmZXJfcHJvcG9zZWQAAAAAAQAAAAAAAAAJbmV3X2FkbWluAAAAAAAAEwAAAAAAAAAC",
+        "AAAAAAAAAAAAAAAUcmVuZXdfZW1lcmdlbmN5X3J1bGUAAAADAAAAAAAAAAZ0YXJnZXQAAAAAABMAAAAAAAAAB2ZuX25hbWUAAAAAEQAAAAAAAAAKZXhwaXJlc19hdAAAAAAABgAAAAEAAAPpAAAAAgAAAAM=",
+        "AAAABQAAAAAAAAAAAAAAFkFkbWluVHJhbnNmZXJDYW5jZWxsZWQAAAAAAAEAAAAYYWRtaW5fdHJhbnNmZXJfY2FuY2VsbGVkAAAAAAAAAAI=",
+        "AAAAAAAAAAAAAAAVY2FuY2VsX2FkbWluX3RyYW5zZmVyAAAAAAAAAAAAAAEAAAPpAAAAAgAAAAM=",
+        "AAAAAAAAAGJSZW1vdmVzIGEgcnVsZSBpbW1lZGlhdGVseS4gT25seSB0aGUgY2FuY2VsbGVyIG9yIGFkbWluIG1heSBuYXJyb3cKZW1lcmdlbmN5IHBlcm1pc3Npb25zIHRoaXMgd2F5LgAAAAAAFXJlbW92ZV9lbWVyZ2VuY3lfcnVsZQAAAAAAAAIAAAAAAAAABnRhcmdldAAAAAAAEwAAAAAAAAAHZm5fbmFtZQAAAAARAAAAAQAAA+kAAAACAAAAAw==" ]),
       options
     )
   }
@@ -255,10 +322,16 @@ export class Client extends ContractClient {
         set_roles: this.txFromJSON<Result<void>>,
         accept_admin: this.txFromJSON<Result<void>>,
         default_delay: this.txFromJSON<u64>,
+        emergency_use: this.txFromJSON<Option<EmergencyUse>>,
         pending_admin: this.txFromJSON<Option<string>>,
         propose_admin: this.txFromJSON<Result<void>>,
+        emergency_rule: this.txFromJSON<Option<EmergencyRule>>,
+        emergency_rules: this.txFromJSON<Array<EmergencyRule>>,
         operation_count: this.txFromJSON<u64>,
         set_default_delay: this.txFromJSON<Result<void>>,
-        cancel_admin_transfer: this.txFromJSON<Result<void>>
+        set_emergency_rule: this.txFromJSON<Result<void>>,
+        renew_emergency_rule: this.txFromJSON<Result<void>>,
+        cancel_admin_transfer: this.txFromJSON<Result<void>>,
+        remove_emergency_rule: this.txFromJSON<Result<void>>
   }
 }

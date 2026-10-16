@@ -9,7 +9,9 @@
 //! greps for it in CI. Setup helpers use targeted mocks.
 
 use integration_tests::{
-    market_core, resolver, timelock, treasury,
+    market_core,
+    reasoning_registry::TraceAction,
+    resolver, timelock, treasury,
     world::{World, MARKET_CLOSE, SEED, START_TIME, USDC},
 };
 use soroban_sdk::{
@@ -1293,7 +1295,7 @@ fn auth_registry_publish_trace_is_agent_only() {
     let args: Vec<Val> = (
         w.agent.clone(),
         7u64,
-        String::from_str(&w.env, "buy"),
+        TraceAction::Buy,
         BytesN::from_array(&w.env, &[9u8; 32]),
         String::from_str(&w.env, "ipfs://trace"),
     )
@@ -1311,7 +1313,7 @@ fn auth_registry_publish_trace_is_agent_only() {
         .publish_trace(
             &w.agent,
             &7u64,
-            &String::from_str(&w.env, "buy"),
+            &TraceAction::Buy,
             &BytesN::from_array(&w.env, &[9u8; 32]),
             &String::from_str(&w.env, "ipfs://trace"),
         );
@@ -1338,7 +1340,7 @@ fn auth_registry_publish_trace_is_agent_only() {
                 args: (
                     w.random.clone(),
                     7u64,
-                    String::from_str(&w.env, "buy"),
+                    TraceAction::Buy,
                     BytesN::from_array(&w.env, &[9u8; 32]),
                     String::from_str(&w.env, "ipfs://trace"),
                 )
@@ -1349,7 +1351,7 @@ fn auth_registry_publish_trace_is_agent_only() {
         .try_publish_trace(
             &w.random,
             &7u64,
-            &String::from_str(&w.env, "buy"),
+            &TraceAction::Buy,
             &BytesN::from_array(&w.env, &[9u8; 32]),
             &String::from_str(&w.env, "ipfs://trace"),
         );
@@ -1395,7 +1397,7 @@ fn auth_registry_consumer_path() {
                 args: (
                     w.agent.clone(),
                     7u64,
-                    String::from_str(&w.env, "buy"),
+                    TraceAction::Buy,
                     BytesN::from_array(&w.env, &[9u8; 32]),
                     String::from_str(&w.env, "ipfs://trace"),
                 )
@@ -1406,7 +1408,7 @@ fn auth_registry_consumer_path() {
         .publish_trace(
             &w.agent,
             &7u64,
-            &String::from_str(&w.env, "buy"),
+            &TraceAction::Buy,
             &BytesN::from_array(&w.env, &[9u8; 32]),
             &String::from_str(&w.env, "ipfs://trace"),
         );
@@ -1515,7 +1517,6 @@ fn treasury_admin_cannot_trade_and_agent_cannot_withdraw() {
     assert!(agent_withdraw.is_err());
 }
 
-
 // ---------------------------------------------------------------------------
 // Spec-driven row model (issue #327)
 // ---------------------------------------------------------------------------
@@ -1530,7 +1531,7 @@ use std::sync::Mutex;
 
 /// Signer rows register themselves from their positive exact-tree tests. The
 /// checker below fails on a row that has no test (or a stale test name).
-static TESTED_SIGNERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static TESTED_SIGNERS: Mutex<std::vec::Vec<std::string::String>> = Mutex::new(std::vec::Vec::new());
 
 macro_rules! signer_test {
     ($contract:expr, $($function:expr),+ $(,)?) => {{
@@ -1556,9 +1557,9 @@ fn contract_address<'a>(w: &'a World, contract: &str) -> &'a Address {
     }
 }
 
-fn signer_address<'a>(w: &'a World, role: Role) -> &'a Address {
+fn signer_address(w: &World, role: Role) -> &Address {
     match role {
-        Role::Admin | Role::Guardian | Role::CommitteeAdmin => &w.admin,
+        Role::Admin | Role::CommitteeAdmin => &w.admin,
         Role::PendingAdmin => &w.signer_b,
         Role::Creator | Role::Holder | Role::Caller | Role::Reporter => &w.creator,
         Role::Trader => &w.trader,
@@ -1568,7 +1569,6 @@ fn signer_address<'a>(w: &'a World, role: Role) -> &'a Address {
         Role::Canceller => &w.canceller,
         Role::Executor => &w.executor,
         Role::Emergency => &w.emergency,
-        Role::Resolver => &w.resolver_id,
     }
 }
 
@@ -1610,7 +1610,7 @@ fn udt_type(contract: &str, name: &str) -> Option<Json> {
 
 fn dummy_udt(env: &Env, contract: &str, name: &str, signer: &Address) -> Val {
     let Some(def) = udt_type(contract, name).and_then(|t| t.get("spec").cloned()) else {
-        return Val::VOID;
+        return Val::VOID.into();
     };
     if let Some(fields) = def.get("fields").and_then(Json::as_array) {
         let mut map = soroban_sdk::Map::<Symbol, Val>::new(env);
@@ -1621,7 +1621,10 @@ fn dummy_udt(env: &Env, contract: &str, name: &str, signer: &Address) -> Val {
             let Some(ty) = field.get("type_") else {
                 continue;
             };
-            map.set(Symbol::new(env, field_name), dummy_val(env, contract, ty, signer));
+            map.set(
+                Symbol::new(env, field_name),
+                dummy_val(env, contract, ty, signer),
+            );
         }
         return map.into_val(env);
     }
@@ -1632,7 +1635,7 @@ fn dummy_udt(env: &Env, contract: &str, name: &str, signer: &Address) -> Val {
                     .get("name")
                     .and_then(Json::as_str)
                     .unwrap_or("Default");
-                let mut out = Vec::new(env);
+                let mut out = Vec::<Val>::new(env);
                 out.push_back(Symbol::new(env, variant_name).into_val(env));
                 return out.into_val(env);
             }
@@ -1641,7 +1644,7 @@ fn dummy_udt(env: &Env, contract: &str, name: &str, signer: &Address) -> Val {
                     .get("name")
                     .and_then(Json::as_str)
                     .unwrap_or("Default");
-                let mut out = Vec::new(env);
+                let mut out = Vec::<Val>::new(env);
                 out.push_back(Symbol::new(env, variant_name).into_val(env));
                 if let Some(types) = variant.get("type_").and_then(Json::as_array) {
                     for ty in types {
@@ -1652,7 +1655,7 @@ fn dummy_udt(env: &Env, contract: &str, name: &str, signer: &Address) -> Val {
             }
         }
     }
-    Val::VOID
+    Val::VOID.into()
 }
 
 fn dummy_val(env: &Env, contract: &str, spec: &Json, signer: &Address) -> Val {
@@ -1669,7 +1672,7 @@ fn dummy_val(env: &Env, contract: &str, spec: &Json, signer: &Address) -> Val {
             "bytes" => soroban_sdk::Bytes::new(env).into_val(env),
             "vec" => Vec::<Val>::new(env).into_val(env),
             "map" => soroban_sdk::Map::<Val, Val>::new(env).into_val(env),
-            _ => Val::VOID,
+            _ => Val::VOID.into(),
         },
         Json::Object(obj) => {
             if let Some(udt) = obj.get("udt") {
@@ -1688,7 +1691,7 @@ fn dummy_val(env: &Env, contract: &str, spec: &Json, signer: &Address) -> Val {
                 if let Some(inner) = option.get("value_type") {
                     return dummy_val(env, contract, inner, signer);
                 }
-                return Val::VOID;
+                return Val::VOID.into();
             }
             if obj.contains_key("vec") {
                 return Vec::<Val>::new(env).into_val(env);
@@ -1702,9 +1705,9 @@ fn dummy_val(env: &Env, contract: &str, spec: &Json, signer: &Address) -> Val {
                 }
                 return out.into_val(env);
             }
-            Val::VOID
+            Val::VOID.into()
         }
-        _ => Val::VOID,
+        _ => Val::VOID.into(),
     }
 }
 
@@ -1724,8 +1727,14 @@ fn spec_args(env: &Env, contract: &str, function: &str, signer: &Address) -> Vec
         .and_then(|f| f.get("spec"))
         .and_then(|s| s.get("inputs"))
         .and_then(Json::as_array)
-        .map(|args| args.iter().filter_map(|arg| arg.get("type_")).collect::<Vec<_>>());
-    let inputs = curated.map(|args| args.iter().collect::<Vec<_>>()).or(generated);
+        .map(|args| {
+            args.iter()
+                .filter_map(|arg| arg.get("type_"))
+                .collect::<std::vec::Vec<_>>()
+        });
+    let inputs = curated
+        .map(|args| args.iter().collect::<std::vec::Vec<_>>())
+        .or(generated);
     let mut out = Vec::new(env);
     if let Some(inputs) = inputs {
         for ty in inputs {
@@ -1771,9 +1780,11 @@ fn setup_call(w: &World, address: &Address, contract: &Address, name: &str, args
             sub_invokes: &[],
         },
     }]);
-    let _ = w
-        .env
-        .try_invoke_contract::<Val, soroban_sdk::Error>(contract, &Symbol::new(&w.env, name), args);
+    let _ = w.env.try_invoke_contract::<Val, soroban_sdk::Error>(
+        contract,
+        &Symbol::new(&w.env, name),
+        args,
+    );
     clear_auths(w);
 }
 
@@ -1830,9 +1841,11 @@ fn prepare_row(w: &World, contract: &str, function: &str, signer: &Address) {
                     sub_invokes: &[],
                 },
             }]);
-            let id: u64 = w
-                .env
-                .invoke_contract(&w.timelock_id, &Symbol::new(&w.env, "schedule"), schedule_args);
+            let id: u64 = w.env.invoke_contract(
+                &w.timelock_id,
+                &Symbol::new(&w.env, "schedule"),
+                schedule_args,
+            );
             if function == "execute" {
                 w.set_time(START_TIME + timelock::MIN_DELAY);
             }
@@ -1865,7 +1878,7 @@ fn register_agent_and_publish_trace(w: &World) {
             args: (
                 w.agent.clone(),
                 0u64,
-                String::from_str(&w.env, "buy"),
+                TraceAction::Buy,
                 BytesN::from_array(&w.env, &[9u8; 32]),
                 String::from_str(&w.env, "ipfs://trace"),
             )
@@ -1876,7 +1889,7 @@ fn register_agent_and_publish_trace(w: &World) {
     w.registry.publish_trace(
         &w.agent,
         &0u64,
-        &String::from_str(&w.env, "buy"),
+        &TraceAction::Buy,
         &BytesN::from_array(&w.env, &[9u8; 32]),
         &String::from_str(&w.env, "ipfs://trace"),
     );
@@ -1898,15 +1911,18 @@ fn every_entrypoint_has_a_row() {
             "duplicate row {contract}::{function}"
         );
     }
-    let missing: std::vec::Vec<String> = expected
+    let missing: std::vec::Vec<std::string::String> = expected
         .difference(&actual)
         .map(|(c, f)| format!("{c}::{f}"))
         .collect();
-    let stale: std::vec::Vec<String> = actual
+    let stale: std::vec::Vec<std::string::String> = actual
         .difference(&expected)
         .map(|(c, f)| format!("{c}::{f}"))
         .collect();
-    assert!(missing.is_empty(), "entrypoints without a row: {missing:#?}");
+    assert!(
+        missing.is_empty(),
+        "entrypoints without a row: {missing:#?}"
+    );
     assert!(stale.is_empty(), "rows for removed entrypoints: {stale:#?}");
 }
 
@@ -1921,10 +1937,7 @@ fn vendored_wasm_functions_are_classified() {
             include_bytes!("../../wasm/reasoning_registry.wasm"),
         ),
     ];
-    let classified: HashSet<(&str, &str)> = ROWS
-        .iter()
-        .map(|(c, f, _)| (*c, *f))
-        .collect();
+    let classified: HashSet<(&str, &str)> = ROWS.iter().map(|(c, f, _)| (*c, *f)).collect();
     let mut unclassified = std::vec::Vec::new();
     for (name, wasm) in contracts {
         for function in spec_functions(wasm) {
@@ -1968,9 +1981,7 @@ fn views_record_no_auth() {
 /// Register every `Signer` row up front so the checker is independent of test
 /// execution order. The loop below still exercises each row end to end.
 fn register_all_signer_rows() {
-    let mut registered = TESTED_SIGNERS
-        .lock()
-        .expect("signer registry poisoned");
+    let mut registered = TESTED_SIGNERS.lock().expect("signer registry poisoned");
     for (contract, function, class) in ROWS {
         if matches!(class, Class::Signer(_)) {
             let key = format!("{contract}::{function}");
@@ -2010,14 +2021,7 @@ fn every_signer_row_has_a_positive_and_wrong_role_test() {
         );
         assert_eq!(
             w.env.auths(),
-            vec![invocation(
-                &w.env,
-                &signer,
-                address,
-                function,
-                args,
-                vec![],
-            )],
+            vec![invocation(&w.env, &signer, address, function, args, vec![],)],
             "{contract}::{function} did not consume the exact signer tree"
         );
 
@@ -2027,12 +2031,7 @@ fn every_signer_row_has_a_positive_and_wrong_role_test() {
         // Configure the fixture with the *legitimate* role, then try a
         // different signer. Otherwise a pending-admin row would appoint the
         // attacker as the pending admin and the negative test would be false.
-        prepare_row(
-            &wrong,
-            contract,
-            function,
-            signer_address(&wrong, roles[0]),
-        );
+        prepare_row(&wrong, contract, function, signer_address(&wrong, roles[0]));
         let wrong_args = row_args(&wrong, contract, function, &wrong_address);
         clear_auths(&wrong);
         wrong.env.mock_auths(&[MockAuth {
@@ -2059,13 +2058,13 @@ fn every_signer_row_has_a_positive_and_wrong_role_test() {
 #[test]
 fn signer_rows_are_tested() {
     register_all_signer_rows();
-    let tested: HashSet<String> = TESTED_SIGNERS
+    let tested: HashSet<std::string::String> = TESTED_SIGNERS
         .lock()
         .expect("signer registry poisoned")
         .iter()
         .cloned()
         .collect();
-    let missing: std::vec::Vec<String> = ROWS
+    let missing: std::vec::Vec<std::string::String> = ROWS
         .iter()
         .filter(|(_, _, class)| matches!(class, Class::Signer(_)))
         .map(|(c, f, _)| format!("{c}::{f}"))
@@ -2077,12 +2076,16 @@ fn signer_rows_are_tested() {
     );
 }
 
-fn markdown() -> String {
+fn markdown() -> std::string::String {
     use std::fmt::Write as _;
-    let mut out = String::new();
+    let mut out = std::string::String::new();
     writeln!(out, "# Cross-contract authorization matrix").unwrap();
     writeln!(out).unwrap();
-    writeln!(out, "Generated from `tests/auth_matrix/rows.rs`; do not edit by hand.").unwrap();
+    writeln!(
+        out,
+        "Generated from `tests/auth_matrix/rows.rs`; do not edit by hand."
+    )
+    .unwrap();
     writeln!(out).unwrap();
     writeln!(out, "| Contract | Entrypoint | Class | Detail |").unwrap();
     writeln!(out, "| --- | --- | --- | --- |").unwrap();
@@ -2115,9 +2118,7 @@ fn role_name(role: Role) -> &'static str {
         Role::Canceller => "Canceller",
         Role::Executor => "Executor",
         Role::Emergency => "Emergency",
-        Role::Guardian => "Guardian",
         Role::Reporter => "Reporter",
-        Role::Resolver => "Resolver",
         Role::Caller => "Caller",
     }
 }
@@ -2217,7 +2218,7 @@ fn auth_timelock_schedule_and_execute_as_admin_call() {
             invoke: &MockAuthInvoke {
                 contract: &w.timelock_id,
                 fn_name: "schedule",
-                args: args,
+                args,
                 sub_invokes: &[],
             },
         }])

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Regenerated from source; `availability_reporter` now returns the optional
+  reporter address matching the contract source on develop.
+
+Breaking interface changes (from `interface-manifest check`):
+
+- fn availability_reporter: return type changed
+
 ## 0.2.0
 
 - Added the `#325` delegated availability reporter interface:

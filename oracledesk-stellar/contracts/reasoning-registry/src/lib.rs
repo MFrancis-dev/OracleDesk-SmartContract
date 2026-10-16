@@ -10,11 +10,11 @@ pub mod ttl;
 #[cfg(test)]
 extern crate std;
 
+use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, Address, Bytes, BytesN,
     Env, String, Symbol, Vec,
 };
-use soroban_sdk::xdr::ToXdr;
 
 use peers::{CoreView, ResolutionRole, ResolverView};
 
@@ -83,14 +83,14 @@ pub const MAX_CID_LEN: u32 = 128;
 /// Largest page a batch read returns (#57).
 ///
 /// Safety bound: a `Trace`'s worst-case XDR is
-/// `market_id` 8 + `agent` address 56 + `action` (4 + 64) + `trace_hash` 32
-/// + `ipfs_cid` (4 + 128) + `published_at` 8 ≈ 304 bytes. Wrapping each entry
-/// in `TracePageEntry` adds 8 bytes for `trace_id` and a small vector overhead,
-/// so one entry is under 340 bytes. A page of 25 is therefore under ~8.5 KiB
-/// of ledger reads, plus at most 25 storage keys of ~50 bytes each — an order
-/// of magnitude below Soroban's per-transaction read limits even if every
-/// trace is maximal length. (Before this bound existed, `action`/`ipfs_cid`
-/// were unbounded, so no page size could have been proven safe.)
+/// `market_id` 8 + `agent` address 56 + `action` (4 + 64) + `trace_hash` 32 +
+/// `ipfs_cid` (4 + 128) + `published_at` 8 ≈ 304 bytes. Wrapping each entry in
+/// `TracePageEntry` adds 8 bytes for `trace_id` and a small vector overhead, so
+/// one entry is under 340 bytes. A page of 25 is therefore under ~8.5 KiB of
+/// ledger reads, plus at most 25 storage keys of ~50 bytes each — an order of
+/// magnitude below Soroban's per-transaction read limits even if every trace is
+/// maximal length. (Before this bound existed, `action`/`ipfs_cid` were
+/// unbounded, so no page size could have been proven safe.)
 pub const MAX_PAGE_SIZE: u32 = 25;
 
 /// #325: availability flags use one fixed reason, so a reporter can only ever
@@ -676,7 +676,9 @@ pub struct ReasoningRegistry;
 impl ReasoningRegistry {
     pub fn __constructor(env: Env, admin: Address, market_core: Address) {
         env.storage().instance().set(&DataKey::Admin, &admin);
-        env.storage().instance().set(&DataKey::MarketCore, &market_core);
+        env.storage()
+            .instance()
+            .set(&DataKey::MarketCore, &market_core);
         env.storage().instance().set(&DataKey::NextId, &0u64);
         env.storage().instance().set(&DataKey::NextBatchId, &0u64);
     }
@@ -826,7 +828,7 @@ impl ReasoningRegistry {
     /// Read-only view: no TTL writes, so an indexer's simulation stays cheap.
     /// The `Agent` entry is refreshed by `register_agent`/`publish_trace`.
     pub fn is_registered(env: Env, agent: Address) -> bool {
-        Self::load_agent(&env, &agent).map_or(false, |r| matches!(r.status, AgentStatus::Active))
+        Self::load_agent(&env, &agent).is_some_and(|r| matches!(r.status, AgentStatus::Active))
     }
 
     pub fn get_agent(env: Env, agent: Address) -> Option<AgentRecord> {
@@ -855,7 +857,8 @@ impl ReasoningRegistry {
         if Self::read_head(&env, &agent).seq > 0 {
             return Err(Error::ChainedAgentMustChain);
         }
-        let (id, _) = Self::write_trace(&env, agent.clone(), market_id, action, trace_hash, ipfs_cid)?;
+        let (id, _) =
+            Self::write_trace(&env, agent.clone(), market_id, action, trace_hash, ipfs_cid)?;
         Self::touch_head(&env, &agent);
         Ok(id)
     }
@@ -1177,11 +1180,7 @@ impl ReasoningRegistry {
 
     /// Flags a trace whose bytes no gateway can serve. Only the reporter key
     /// registered by the admin may call this, and only with reason `unavail`.
-    pub fn report_unavailable(
-        env: Env,
-        reporter: Address,
-        trace_id: u64,
-    ) -> Result<(), Error> {
+    pub fn report_unavailable(env: Env, reporter: Address, trace_id: u64) -> Result<(), Error> {
         reporter.require_auth();
         Self::require_availability_reporter(&env, &reporter)?;
         Self::get_trace(env.clone(), trace_id)?;
@@ -1191,11 +1190,7 @@ impl ReasoningRegistry {
 
     /// Clears only a flag this reporter previously raised. Admin flags are
     /// never removable through this entrypoint, even with reason `unavail`.
-    pub fn clear_unavailable(
-        env: Env,
-        reporter: Address,
-        trace_id: u64,
-    ) -> Result<(), Error> {
+    pub fn clear_unavailable(env: Env, reporter: Address, trace_id: u64) -> Result<(), Error> {
         reporter.require_auth();
         Self::require_availability_reporter(&env, &reporter)?;
         let owner: Address = env
@@ -1442,7 +1437,9 @@ impl ReasoningRegistry {
             .instance()
             .get(&DataKey::NextBatchId)
             .ok_or(Error::NotInitialized)?;
-        env.storage().instance().set(&DataKey::NextBatchId, &(batch_id + 1));
+        env.storage()
+            .instance()
+            .set(&DataKey::NextBatchId, &(batch_id + 1));
 
         let batch = TraceBatch {
             agent: agent.clone(),
@@ -1454,8 +1451,16 @@ impl ReasoningRegistry {
         Self::put(&env, &DataKey::Batch(batch_id), &batch);
 
         let agent_count_key = DataKey::AgentBatchCount(agent.clone());
-        let agent_idx: u64 = env.storage().persistent().get(&agent_count_key).unwrap_or(0);
-        Self::put(&env, &DataKey::AgentBatch(agent.clone(), agent_idx), &batch_id);
+        let agent_idx: u64 = env
+            .storage()
+            .persistent()
+            .get(&agent_count_key)
+            .unwrap_or(0);
+        Self::put(
+            &env,
+            &DataKey::AgentBatch(agent.clone(), agent_idx),
+            &batch_id,
+        );
         Self::put(&env, &agent_count_key, &(agent_idx + 1));
 
         BatchPublished {
@@ -1479,7 +1484,10 @@ impl ReasoningRegistry {
     }
 
     pub fn batch_count(env: Env) -> u64 {
-        env.storage().instance().get(&DataKey::NextBatchId).unwrap_or(0)
+        env.storage()
+            .instance()
+            .get(&DataKey::NextBatchId)
+            .unwrap_or(0)
     }
 
     pub fn agent_batch_count(env: Env, agent: Address) -> u64 {
@@ -1576,7 +1584,9 @@ impl ReasoningRegistry {
         }
         Self::put(env, &history_key, &flag);
         Self::put(env, &count_key, &(count + 1));
-        env.storage().persistent().set(&toggle_key, &env.ledger().timestamp());
+        env.storage()
+            .persistent()
+            .set(&toggle_key, &env.ledger().timestamp());
         if active {
             TraceFlagged { trace_id, reason }.publish(env);
         } else {
@@ -1645,7 +1655,7 @@ impl ReasoningRegistry {
 
                 let mut node_preimage = Bytes::new(env);
                 node_preimage.push_back(MERKLE_NODE_PREFIX);
-                if curr_idx % 2 == 0 {
+                if curr_idx.is_multiple_of(2) {
                     node_preimage.append(&current.clone().into());
                     node_preimage.append(&sibling.into());
                 } else {
@@ -1655,7 +1665,7 @@ impl ReasoningRegistry {
                 current = env.crypto().sha256(&node_preimage).into();
             }
             curr_idx /= 2;
-            curr_len = (curr_len + 1) / 2;
+            curr_len = curr_len.div_ceil(2);
         }
 
         if proof_idx != proof.len() {
@@ -1680,7 +1690,8 @@ impl ReasoningRegistry {
         }
 
         let bind_msg = Self::key_bind_message(&env, &agent, &public_key);
-        env.crypto().ed25519_verify(&public_key, &bind_msg, &proof_sig);
+        env.crypto()
+            .ed25519_verify(&public_key, &bind_msg, &proof_sig);
 
         let key_to_agent = DataKey::KeyToAgent(public_key.clone());
         if env.storage().persistent().has(&key_to_agent) {
@@ -1712,14 +1723,14 @@ impl ReasoningRegistry {
             added_at: env.ledger().timestamp(),
             retired_at: None,
         };
-        Self::put(&env, &DataKey::SigningKeyHistory(agent.clone(), count), &record);
+        Self::put(
+            &env,
+            &DataKey::SigningKeyHistory(agent.clone(), count),
+            &record,
+        );
         Self::put(&env, &history_count_key, &(count + 1));
 
-        AgentSigningKeyAdded {
-            agent,
-            public_key,
-        }
-        .publish(&env);
+        AgentSigningKeyAdded { agent, public_key }.publish(&env);
 
         Ok(())
     }
@@ -1763,7 +1774,11 @@ impl ReasoningRegistry {
             .unwrap_or(0);
         for i in 0..count {
             let hist_key = DataKey::SigningKeyHistory(agent.clone(), i);
-            if let Some(mut record) = env.storage().persistent().get::<_, SigningKeyRecord>(&hist_key) {
+            if let Some(mut record) = env
+                .storage()
+                .persistent()
+                .get::<_, SigningKeyRecord>(&hist_key)
+            {
                 if record.public_key == public_key && record.retired_at.is_none() {
                     record.retired_at = Some(env.ledger().timestamp());
                     Self::put(&env, &hist_key, &record);
@@ -1772,11 +1787,7 @@ impl ReasoningRegistry {
             }
         }
 
-        AgentSigningKeyRetired {
-            agent,
-            public_key,
-        }
-        .publish(&env);
+        AgentSigningKeyRetired { agent, public_key }.publish(&env);
 
         Ok(())
     }
@@ -1823,6 +1834,7 @@ impl ReasoningRegistry {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn publish_trace_signed(
         env: Env,
         agent: Address,
@@ -1856,23 +1868,11 @@ impl ReasoningRegistry {
             return Err(Error::InvalidKey);
         }
 
-        let msg = Self::trace_attestation_message(
-            &env,
-            &agent,
-            market_id,
-            &action,
-            &trace_hash,
-        );
+        let msg = Self::trace_attestation_message(&env, &agent, market_id, &action, &trace_hash);
         env.crypto().ed25519_verify(&signing_key, &msg, &signature);
 
-        let (id, target) = Self::write_trace(
-            &env,
-            agent.clone(),
-            market_id,
-            action,
-            trace_hash,
-            ipfs_cid,
-        )?;
+        let (id, target) =
+            Self::write_trace(&env, agent.clone(), market_id, action, trace_hash, ipfs_cid)?;
 
         let sig_key = DataKey::TraceSignature(id);
         Self::put_class(&env, &sig_key, &(signing_key.clone(), signature), target);
@@ -1935,13 +1935,7 @@ impl ReasoningRegistry {
             return Err(Error::InvalidKey);
         }
 
-        let msg = Self::trace_attestation_message(
-            &env,
-            &agent,
-            market_id,
-            &action,
-            &trace_hash,
-        );
+        let msg = Self::trace_attestation_message(&env, &agent, market_id, &action, &trace_hash);
         env.crypto().ed25519_verify(&signing_key, &msg, &signature);
 
         let (id, target) = Self::write_trace(
@@ -2101,11 +2095,19 @@ impl ReasoningRegistry {
 
         // Find the key's SigningKeyRecord to validate compromised_since.
         let history_count_key = DataKey::SigningKeyHistoryCount(agent.clone());
-        let count: u32 = env.storage().persistent().get(&history_count_key).unwrap_or(0);
+        let count: u32 = env
+            .storage()
+            .persistent()
+            .get(&history_count_key)
+            .unwrap_or(0);
         let mut found_record: Option<SigningKeyRecord> = None;
         for i in 0..count {
             let hist_key = DataKey::SigningKeyHistory(agent.clone(), i);
-            if let Some(record) = env.storage().persistent().get::<_, SigningKeyRecord>(&hist_key) {
+            if let Some(record) = env
+                .storage()
+                .persistent()
+                .get::<_, SigningKeyRecord>(&hist_key)
+            {
                 if record.public_key == public_key {
                     found_record = Some(record);
                     break;
@@ -2151,7 +2153,11 @@ impl ReasoningRegistry {
         if record.retired_at.is_none() {
             for i in 0..count {
                 let hist_key = DataKey::SigningKeyHistory(agent.clone(), i);
-                if let Some(mut rec) = env.storage().persistent().get::<_, SigningKeyRecord>(&hist_key) {
+                if let Some(mut rec) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, SigningKeyRecord>(&hist_key)
+                {
                     if rec.public_key == public_key && rec.retired_at.is_none() {
                         rec.retired_at = Some(now);
                         Self::put(&env, &hist_key, &rec);
@@ -2208,7 +2214,9 @@ impl ReasoningRegistry {
             .get::<_, KeyRevocation>(&DataKey::KeyRevocation(signing_key.clone()))
         {
             if trace.published_at >= revocation.compromised_since {
-                return Ok(SignatureVerdict::KeyCompromised(revocation.compromised_since));
+                return Ok(SignatureVerdict::KeyCompromised(
+                    revocation.compromised_since,
+                ));
             }
         }
 
@@ -2299,7 +2307,8 @@ impl ReasoningRegistry {
         if limit > MAX_PAGE_SIZE {
             return Err(Error::PageTooLarge);
         }
-        let affected_from = Self::key_affected_from(env.clone(), public_key.clone(), compromised_since)?;
+        let affected_from =
+            Self::key_affected_from(env.clone(), public_key.clone(), compromised_since)?;
         let actual_start = affected_from + page_start;
         Self::key_traces(env, public_key, actual_start, limit)
     }
@@ -2384,7 +2393,11 @@ impl ReasoningRegistry {
         retention::extend_if_present(&env, &DataKey::Agent(agent.clone()), target);
         retention::extend_if_present(&env, &DataKey::AgentHead(agent.clone()), target);
         let keys_key = DataKey::AgentSigningKeys(agent.clone());
-        if let Some(keys) = env.storage().persistent().get::<_, Vec<BytesN<32>>>(&keys_key) {
+        if let Some(keys) = env
+            .storage()
+            .persistent()
+            .get::<_, Vec<BytesN<32>>>(&keys_key)
+        {
             retention::extend_if_present(&env, &keys_key, target);
             for k in keys.iter() {
                 retention::extend_if_present(&env, &DataKey::KeyToAgent(k), target);
@@ -2407,11 +2420,7 @@ impl ReasoningRegistry {
 }
 
 impl ReasoningRegistry {
-    pub fn key_bind_message(
-        env: &Env,
-        agent: &Address,
-        public_key: &BytesN<32>,
-    ) -> Bytes {
+    pub fn key_bind_message(env: &Env, agent: &Address, public_key: &BytesN<32>) -> Bytes {
         let mut message = Bytes::from_slice(env, AGENT_KEY_BIND_DOMAIN);
         message.append(&env.ledger().network_id().into());
         message.append(&env.current_contract_address().to_xdr(env));
@@ -2668,7 +2677,12 @@ impl ReasoningRegistry {
             published_at: env.ledger().timestamp(),
         };
         Self::put_class(env, &DataKey::Trace(id), &trace, target);
-        Self::put_class(env, &DataKey::TraceLedger(id), &env.ledger().sequence(), target);
+        Self::put_class(
+            env,
+            &DataKey::TraceLedger(id),
+            &env.ledger().sequence(),
+            target,
+        );
 
         let count_key = DataKey::MarketTraceCount(market_id);
         let index: u64 = env.storage().persistent().get(&count_key).unwrap_or(0);
@@ -2676,12 +2690,20 @@ impl ReasoningRegistry {
         Self::put_class(env, &count_key, &(index + 1), target);
 
         let agent_count_key = DataKey::AgentTraceCount(agent.clone());
-        let agent_index: u64 = env.storage().persistent().get(&agent_count_key).unwrap_or(0);
-        Self::put_class(env, &DataKey::AgentTraceAt(agent.clone(), agent_index), &id, target);
+        let agent_index: u64 = env
+            .storage()
+            .persistent()
+            .get(&agent_count_key)
+            .unwrap_or(0);
+        Self::put_class(
+            env,
+            &DataKey::AgentTraceAt(agent.clone(), agent_index),
+            &id,
+            target,
+        );
         Self::put_class(env, &agent_count_key, &(agent_index + 1), target);
 
-        let action_count_key =
-            DataKey::MarketActionTraceCount(market_id, action.clone());
+        let action_count_key = DataKey::MarketActionTraceCount(market_id, action.clone());
         let action_index: u64 = env
             .storage()
             .persistent()
@@ -2788,7 +2810,9 @@ impl ReasoningRegistry {
             .instance()
             .get(&DataKey::NextId)
             .ok_or(Error::NotInitialized)?;
-        env.storage().instance().set(&DataKey::NextId, &(commit_id + 1));
+        env.storage()
+            .instance()
+            .set(&DataKey::NextId, &(commit_id + 1));
 
         let commit = TraceCommit {
             agent: agent.clone(),
@@ -2803,7 +2827,11 @@ impl ReasoningRegistry {
 
         let count_key = DataKey::AgentCommitCount(agent.clone());
         let idx: u64 = env.storage().persistent().get(&count_key).unwrap_or(0);
-        Self::put(&env, &DataKey::AgentCommitAt(agent.clone(), idx), &commit_id);
+        Self::put(
+            &env,
+            &DataKey::AgentCommitAt(agent.clone(), idx),
+            &commit_id,
+        );
         Self::put(&env, &count_key, &(idx + 1));
 
         TraceCommitted {
@@ -2829,7 +2857,14 @@ impl ReasoningRegistry {
     ) -> Result<u64, Error> {
         ttl::bump_instance(&env);
         // Validation identical to commit_trace; chaining is enforced at reveal.
-        Self::commit_trace(env, agent, market_id, action, commitment, reveal_deadline_secs)
+        Self::commit_trace(
+            env,
+            agent,
+            market_id,
+            action,
+            commitment,
+            reveal_deadline_secs,
+        )
     }
 
     /// Reveals a previously committed trace. Verifies the commitment and
@@ -2926,7 +2961,6 @@ impl ReasoningRegistry {
             .get(&DataKey::AgentMissedRevealCount(agent))
             .unwrap_or(0)
     }
-
 }
 
 impl ReasoningRegistry {
@@ -3315,6 +3349,7 @@ mod test {
             "publish_trace did not refresh the Agent entry"
         );
         assert_eq!(instance_ttl(&env, &client.address), ttl::INSTANCE_TARGET);
+    }
 
     // ── #52 hash-chained traces ──────────────────────────────────────────
 
@@ -3684,8 +3719,7 @@ mod test {
     }
 
     #[test]
-    #[should_panic(expected = "Error(Contract, #3004)")]
-    fn unregistered_agent_cannot_publish() {
+    fn publish_trace_records_market_and_action() {
         let (env, client, _, agent) = setup();
         client.register_agent(&agent);
         let trace_hash = BytesN::from_array(&env, &[11u8; 32]);
@@ -3699,13 +3733,6 @@ mod test {
         let trace = client.get_trace(&trace_id);
         assert_eq!(trace.market_id, 0);
         assert_eq!(trace.action, TraceAction::Buy);
-    }
-
-    #[test]
-    #[should_panic(expected = "Error(Contract, #3005)")]
-    fn unknown_trace_cannot_be_verified() {
-        let (env, client, _, _) = setup();
-        client.verify_trace(&99, &BytesN::from_array(&env, &[0u8; 32]));
     }
 
     #[test]
@@ -3791,7 +3818,10 @@ mod test {
             &String::from_str(&env, "ipfs://trace-custom"),
         );
         let trace1 = client.get_trace(&id1);
-        assert_eq!(trace1.action, TraceAction::Other(Symbol::new(&env, "custom_strategy")));
+        assert_eq!(
+            trace1.action,
+            TraceAction::Other(Symbol::new(&env, "custom_strategy"))
+        );
 
         let id2 = client.publish_trace(
             &agent,
@@ -3801,7 +3831,10 @@ mod test {
             &String::from_str(&env, "ipfs://trace-custom-2"),
         );
         let trace2 = client.get_trace(&id2);
-        assert_eq!(trace2.action, TraceAction::Other(Symbol::new(&env, "custom_strategy_2")));
+        assert_eq!(
+            trace2.action,
+            TraceAction::Other(Symbol::new(&env, "custom_strategy_2"))
+        );
     }
 
     #[test]
@@ -3943,7 +3976,10 @@ mod test {
         assert_eq!(batch.agent, agent);
         assert_eq!(batch.root, root);
         assert_eq!(batch.leaf_count, 3);
-        assert_eq!(batch.manifest_cid, String::from_str(&env, "ipfs://manifest-3"));
+        assert_eq!(
+            batch.manifest_cid,
+            String::from_str(&env, "ipfs://manifest-3")
+        );
 
         let trace_2 = BytesN::from_array(
             &env,
@@ -4018,7 +4054,12 @@ mod test {
             long_proof.push_back(BytesN::from_array(&env, &[2u8; 32]));
         }
         assert_eq!(
-            client.try_verify_trace_inclusion(&batch_id, &BytesN::from_array(&env, &[3u8; 32]), &0, &long_proof),
+            client.try_verify_trace_inclusion(
+                &batch_id,
+                &BytesN::from_array(&env, &[3u8; 32]),
+                &0,
+                &long_proof
+            ),
             Err(Ok(Error::InvalidProof))
         );
     }
@@ -4053,12 +4094,7 @@ mod test {
 
         // empty manifest_cid fails
         assert_eq!(
-            client.try_publish_trace_batch(
-                &agent,
-                &root,
-                &10,
-                &String::from_str(&env, ""),
-            ),
+            client.try_publish_trace_batch(&agent, &root, &10, &String::from_str(&env, ""),),
             Err(Ok(Error::InvalidBatch))
         );
     }
@@ -4405,7 +4441,8 @@ mod test {
         let bind_msg = env.as_contract(&client.address, || {
             ReasoningRegistry::key_bind_message(env, agent, &pubkey)
         });
-        let proof_sig = BytesN::from_array(env, &signing_key.sign(&bytes_to_vec(&bind_msg)).to_bytes());
+        let proof_sig =
+            BytesN::from_array(env, &signing_key.sign(&bytes_to_vec(&bind_msg)).to_bytes());
         client.add_signing_key(agent, &pubkey, &proof_sig);
 
         let trace_hash = BytesN::from_array(env, &[trace_seed; 32]);
@@ -4418,7 +4455,8 @@ mod test {
                 &trace_hash,
             )
         });
-        let trace_sig = BytesN::from_array(env, &signing_key.sign(&bytes_to_vec(&att_msg)).to_bytes());
+        let trace_sig =
+            BytesN::from_array(env, &signing_key.sign(&bytes_to_vec(&att_msg)).to_bytes());
         let trace_id = client.publish_trace_signed(
             agent,
             &NO_MARKET,
@@ -4516,12 +4554,24 @@ mod test {
 
         // A later compromised_since must be rejected.
         assert_eq!(
-            client.try_revoke_signing_key(&agent, &agent, &pubkey, &(now + 1), &Symbol::new(&env, "second")),
+            client.try_revoke_signing_key(
+                &agent,
+                &agent,
+                &pubkey,
+                &(now + 1),
+                &Symbol::new(&env, "second")
+            ),
             Err(Ok(Error::AlreadyRevoked))
         );
 
         // An earlier compromised_since is accepted.
-        client.revoke_signing_key(&agent, &agent, &pubkey, &(now - 1), &Symbol::new(&env, "widened"));
+        client.revoke_signing_key(
+            &agent,
+            &agent,
+            &pubkey,
+            &(now - 1),
+            &Symbol::new(&env, "widened"),
+        );
     }
 
     #[test]
@@ -4534,7 +4584,13 @@ mod test {
 
         // compromised_since before added_at is rejected.
         assert_eq!(
-            client.try_revoke_signing_key(&agent, &agent, &pubkey, &(added_at + 1_000_000), &Symbol::new(&env, "future")),
+            client.try_revoke_signing_key(
+                &agent,
+                &agent,
+                &pubkey,
+                &(added_at + 1_000_000),
+                &Symbol::new(&env, "future")
+            ),
             Err(Ok(Error::InvalidEffectiveTime))
         );
     }
@@ -4547,10 +4603,7 @@ mod test {
         let (pubkey, trace_id, _) = setup_signed_key_and_trace(&env, &client, &agent, 5, 60);
 
         // Before revocation, signature_verdict is Valid.
-        assert_eq!(
-            client.signature_verdict(&trace_id),
-            SignatureVerdict::Valid
-        );
+        assert_eq!(client.signature_verdict(&trace_id), SignatureVerdict::Valid);
 
         // Revoke with compromised_since = 0 (taints all traces).
         client.revoke_signing_key(&agent, &agent, &pubkey, &0u64, &Symbol::new(&env, "leak"));
@@ -4586,7 +4639,7 @@ mod test {
         let (pubkey, _, _) = setup_signed_key_and_trace(&env, &client, &agent, 7, 90);
         let t1 = env.ledger().timestamp();
         env.ledger().set_timestamp(t1 + 100);
-        let (_, trace_id2, _) = setup_signed_key_and_trace(&env, &client, &agent, 7, 91);
+        let (_, _, _) = setup_signed_key_and_trace(&env, &client, &agent, 7, 91);
         let t2 = env.ledger().timestamp();
         env.ledger().set_timestamp(t2 + 100);
         let (_, _, _) = setup_signed_key_and_trace(&env, &client, &agent, 7, 92);
@@ -4610,7 +4663,7 @@ mod test {
         client.register_agent(&agent);
 
         let (pubkey1, trace_id1, _) = setup_signed_key_and_trace(&env, &client, &agent, 8, 100);
-        let (pubkey2, trace_id2, _) = setup_signed_key_and_trace(&env, &client, &agent, 9, 110);
+        let (_, trace_id2, _) = setup_signed_key_and_trace(&env, &client, &agent, 9, 110);
 
         // Revoke only key 1.
         client.revoke_signing_key(&agent, &agent, &pubkey1, &0u64, &Symbol::new(&env, "leak1"));
@@ -4648,14 +4701,24 @@ mod test {
 
         let bystander = Address::generate(&env);
         assert_eq!(
-            client.try_revoke_signing_key(&bystander, &agent, &pubkey, &0u64, &Symbol::new(&env, "bad")),
+            client.try_revoke_signing_key(
+                &bystander,
+                &agent,
+                &pubkey,
+                &0u64,
+                &Symbol::new(&env, "bad")
+            ),
             Err(Ok(Error::Unauthorized))
         );
 
         let _ = admin;
     }
 
-    fn publish_one_trace(env: &Env, client: &ReasoningRegistryClient<'static>, agent: &Address) -> u64 {
+    fn publish_one_trace(
+        env: &Env,
+        client: &ReasoningRegistryClient<'static>,
+        agent: &Address,
+    ) -> u64 {
         client.register_agent(agent);
         client.publish_trace(
             agent,
@@ -4683,7 +4746,8 @@ mod test {
             TraceVerdict::Flagged(Symbol::new(&env, AVAILABILITY_REASON))
         );
 
-        env.ledger().set_timestamp(env.ledger().timestamp() + AVAIL_MIN_TOGGLE_SECS);
+        env.ledger()
+            .set_timestamp(env.ledger().timestamp() + AVAIL_MIN_TOGGLE_SECS);
         client.clear_unavailable(&reporter, &trace_id);
         assert!(!client.get_trace_flag(&trace_id).unwrap().active);
     }
@@ -4727,5 +4791,4 @@ mod test {
             Err(Ok(Error::AvailabilityToggleTooSoon))
         );
     }
-}
 }

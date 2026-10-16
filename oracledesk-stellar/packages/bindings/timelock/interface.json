@@ -189,6 +189,85 @@
         ]
       }
     },
+    "emergency_rule": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "target",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "fn_name",
+            "type_": "symbol"
+          }
+        ],
+        "name": "emergency_rule",
+        "outputs": [
+          {
+            "option": {
+              "value_type": {
+                "udt": {
+                  "name": "EmergencyRule"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "emergency_rules": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [],
+        "name": "emergency_rules",
+        "outputs": [
+          {
+            "vec": {
+              "element_type": {
+                "udt": {
+                  "name": "EmergencyRule"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "emergency_use": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "target",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "fn_name",
+            "type_": "symbol"
+          }
+        ],
+        "name": "emergency_use",
+        "outputs": [
+          {
+            "option": {
+              "value_type": {
+                "udt": {
+                  "name": "EmergencyUse"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
     "execute": {
       "kind": "function_v0",
       "spec": {
@@ -274,6 +353,65 @@
           }
         ],
         "name": "propose_admin",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "remove_emergency_rule": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Removes a rule immediately. Only the canceller or admin may narrow emergency permissions this way.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "target",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "fn_name",
+            "type_": "symbol"
+          }
+        ],
+        "name": "remove_emergency_rule",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
+    "renew_emergency_rule": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "target",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "fn_name",
+            "type_": "symbol"
+          },
+          {
+            "doc": "",
+            "name": "expires_at",
+            "type_": "u64"
+          }
+        ],
+        "name": "renew_emergency_rule",
         "outputs": [
           {
             "result": {
@@ -398,6 +536,32 @@
         ]
       }
     },
+    "set_emergency_rule": {
+      "kind": "function_v0",
+      "spec": {
+        "doc": "Applies an emergency rule. This entrypoint is only callable by a scheduled self-call on the timelock contract.",
+        "inputs": [
+          {
+            "doc": "",
+            "name": "rule",
+            "type_": {
+              "udt": {
+                "name": "EmergencyRule"
+              }
+            }
+          }
+        ],
+        "name": "set_emergency_rule",
+        "outputs": [
+          {
+            "result": {
+              "error_type": "error",
+              "ok_type": "void"
+            }
+          }
+        ]
+      }
+    },
     "set_roles": {
       "kind": "function_v0",
       "spec": {
@@ -445,6 +609,64 @@
     }
   },
   "types": {
+    "ArgConstraint": {
+      "kind": "udt_union_v0",
+      "spec": {
+        "cases": [
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "AddressEq",
+              "type_": [
+                "address"
+              ]
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "Any"
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "BoolEq",
+              "type_": [
+                "bool"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "U32Eq",
+              "type_": [
+                "u32"
+              ]
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "U64Any"
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "UnitVariant",
+              "type_": [
+                "symbol"
+              ]
+            }
+          }
+        ],
+        "doc": "",
+        "lib": "",
+        "name": "ArgConstraint"
+      }
+    },
     "DataKey": {
       "kind": "udt_union_v0",
       "spec": {
@@ -465,6 +687,41 @@
             "tuple_v0": {
               "doc": "",
               "name": "Delay",
+              "type_": [
+                "address",
+                "symbol"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "EmergencyRule",
+              "type_": [
+                "address",
+                "symbol"
+              ]
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "EmergencyRuleAt",
+              "type_": [
+                "u32"
+              ]
+            }
+          },
+          {
+            "void_v0": {
+              "doc": "",
+              "name": "EmergencyRuleCount"
+            }
+          },
+          {
+            "tuple_v0": {
+              "doc": "",
+              "name": "EmergencyUse",
               "type_": [
                 "address",
                 "symbol"
@@ -508,6 +765,79 @@
         "doc": "",
         "lib": "",
         "name": "DataKey"
+      }
+    },
+    "EmergencyRule": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "args",
+            "type_": {
+              "vec": {
+                "element_type": {
+                  "udt": {
+                    "name": "ArgConstraint"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "doc": "",
+            "name": "expires_at",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "fn_name",
+            "type_": "symbol"
+          },
+          {
+            "doc": "",
+            "name": "max_uses",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "target",
+            "type_": "address"
+          },
+          {
+            "doc": "",
+            "name": "window_secs",
+            "type_": "u64"
+          }
+        ],
+        "lib": "",
+        "name": "EmergencyRule"
+      }
+    },
+    "EmergencyUse": {
+      "kind": "udt_struct_v0",
+      "spec": {
+        "doc": "",
+        "fields": [
+          {
+            "doc": "",
+            "name": "count",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "name": "total",
+            "type_": "u64"
+          },
+          {
+            "doc": "",
+            "name": "window_start",
+            "type_": "u64"
+          }
+        ],
+        "lib": "",
+        "name": "EmergencyUse"
       }
     },
     "Operation": {
@@ -610,8 +940,23 @@
           },
           {
             "doc": "",
+            "name": "EmergencyArgsRejected",
+            "value": 15
+          },
+          {
+            "doc": "",
             "name": "EmergencyNotAllowed",
             "value": 8
+          },
+          {
+            "doc": "",
+            "name": "EmergencyRateLimited",
+            "value": 16
+          },
+          {
+            "doc": "",
+            "name": "EmergencyRuleExpired",
+            "value": 14
           },
           {
             "doc": "",
@@ -622,6 +967,11 @@
             "doc": "",
             "name": "InvalidConfig",
             "value": 3
+          },
+          {
+            "doc": "",
+            "name": "InvalidEmergencyRule",
+            "value": 17
           },
           {
             "doc": "",
@@ -657,6 +1007,11 @@
             "doc": "A scheduled self-call to a function the timelock cannot apply itself.",
             "name": "SelfCallUnsupported",
             "value": 13
+          },
+          {
+            "doc": "",
+            "name": "TooManyEmergencyRules",
+            "value": 18
           },
           {
             "doc": "",
@@ -801,6 +1156,28 @@
             "location": "data",
             "name": "fn_name",
             "type_": "symbol"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "args",
+            "type_": {
+              "vec": {
+                "element_type": "val"
+              }
+            }
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "count",
+            "type_": "u32"
+          },
+          {
+            "doc": "",
+            "location": "data",
+            "name": "total",
+            "type_": "u64"
           }
         ],
         "prefix_topics": [

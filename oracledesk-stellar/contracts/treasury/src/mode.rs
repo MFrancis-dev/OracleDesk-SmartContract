@@ -1,60 +1,60 @@
-//! The treasury's operating mode (issue #272).
-//!
-//! Before this module the treasury tracked four booleans (`Paused`,
-//! `Paused`, `DrawdownTripped`, `DrawdownAcknowledged`) and every
-//! entrypoint read a different combination of them. The result was accidental:
-//! a drawdown trip (agents lost money) opened `emergency_withdraw`, the exit
-//! meant for "market-core is broken", and clearing one pause silently cleared
-//! another.
-//!
-//! Now each *reason* the treasury is not running normally is stored on its own
-//! ([`ModeState`]), the effective [`Mode`] is derived from them with a fixed
-//! priority, and every state-changing entrypoint asks one function,
-//! [`allowed`], whether its [`Op`] is permitted in that mode. The table is an
-//! exhaustive `match`, so adding an `Op` is a compile error until it has a row
-//! for every mode. The rationale for each cell is in ADR 0005.
+// The treasury's operating mode (issue #272).
+//
+// Before this module the treasury tracked four booleans (`Paused`,
+// `Paused`, `DrawdownTripped`, `DrawdownAcknowledged`) and every
+// entrypoint read a different combination of them. The result was accidental:
+// a drawdown trip (agents lost money) opened `emergency_withdraw`, the exit
+// meant for "market-core is broken", and clearing one pause silently cleared
+// another.
+//
+// Now each *reason* the treasury is not running normally is stored on its own
+// ([`ModeState`]), the effective [`Mode`] is derived from them with a fixed
+// priority, and every state-changing entrypoint asks one function,
+// [`allowed`], whether its [`Op`] is permitted in that mode. The table is an
+// exhaustive `match`, so adding an `Op` is a compile error until it has a row
+// for every mode. The rationale for each cell is in ADR 0005.
 
 use soroban_sdk::{contracttype, Symbol};
 
-/// What the treasury is doing right now, derived from [`ModeState`] with the
-/// priority `Emergency > Paused > AgentsHalted > Unwinding > Normal`.
+// What the treasury is doing right now, derived from [`ModeState`] with the
+// priority `Emergency > Paused > AgentsHalted > Unwinding > Normal`.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
-    /// Everything runs.
+    // Everything runs.
     Normal,
-    /// A drawdown tripped: agents may not open or add exposure, but may reduce
-    /// it. Depositors keep their normal exit (queued withdrawals at NAV).
+    // A drawdown tripped: agents may not open or add exposure, but may reduce
+    // it. Depositors keep their normal exit (queued withdrawals at NAV).
     AgentsHalted,
-    /// The admin paused the treasury: no deposits and no agent trading.
+    // The admin paused the treasury: no deposits and no agent trading.
     Paused,
-    /// The admin declared an emergency (only from `Paused`): the
-    /// in-kind/idle `emergency_withdraw` exit opens, and queueing new
-    /// withdrawals closes.
+    // The admin declared an emergency (only from `Paused`): the
+    // in-kind/idle `emergency_withdraw` exit opens, and queueing new
+    // withdrawals closes.
     Emergency,
-    /// The admin chose an orderly wind-down (`set_mode(Unwinding)`, #150):
-    /// agents may not open or add exposure, but may sell (see `unwind_sell` and
-    /// the per-market exit floors), and everything else runs as in `Normal`.
+    // The admin chose an orderly wind-down (`set_mode(Unwinding)`, #150):
+    // agents may not open or add exposure, but may sell (see `unwind_sell` and
+    // the per-market exit floors), and everything else runs as in `Normal`.
     Unwinding,
 }
 
-/// Why the treasury is not in `Normal`. Each reason is stored independently, so
-/// clearing one never clears another.
+// Why the treasury is not in `Normal`. Each reason is stored independently, so
+// clearing one never clears another.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModeState {
-    /// Ledger time a drawdown halted the agents. Cleared by `resume_agents`.
+    // Ledger time a drawdown halted the agents. Cleared by `resume_agents`.
     pub drawdown_halt: Option<u64>,
-    /// Ledger time of the admin pause. Cleared by `unpause` / `set_paused(false)`.
+    // Ledger time of the admin pause. Cleared by `unpause` / `set_paused(false)`.
     pub admin_pause_at: Option<u64>,
-    /// The reason the admin gave (`admin` for `set_paused(true)`; `legacy` for a
-    /// pause read from the pre-#272 flags). Set with `admin_pause_at`.
+    // The reason the admin gave (`admin` for `set_paused(true)`; `legacy` for a
+    // pause read from the pre-#272 flags). Set with `admin_pause_at`.
     pub admin_pause_reason: Option<Symbol>,
-    /// Ledger time the admin declared an emergency. Cleared by `end_emergency`.
+    // Ledger time the admin declared an emergency. Cleared by `end_emergency`.
     pub emergency_at: Option<u64>,
-    /// The reason the admin gave. Set with `emergency_at`.
+    // The reason the admin gave. Set with `emergency_at`.
     pub emergency_reason: Option<Symbol>,
-    /// Ledger time the admin set `Unwinding`. Cleared by `set_mode(Normal)`.
+    // Ledger time the admin set `Unwinding`. Cleared by `set_mode(Normal)`.
     pub unwinding_at: Option<u64>,
 }
 
@@ -74,7 +74,7 @@ impl ModeState {
         }
     }
 
-    /// The effective mode: `Emergency > Paused > AgentsHalted > Unwinding > Normal`.
+    // The effective mode: `Emergency > Paused > AgentsHalted > Unwinding > Normal`.
     pub fn mode(&self) -> Mode {
         if self.emergency_at.is_some() {
             Mode::Emergency
@@ -90,56 +90,56 @@ impl ModeState {
     }
 }
 
-/// A class of state-changing entrypoint. Every one the treasury exposes maps to
-/// exactly one `Op` (or is pure admin configuration, which is never gated; see
-/// the `matrix` test in `lib.rs`).
+// A class of state-changing entrypoint. Every one the treasury exposes maps to
+// exactly one `Op` (or is pure admin configuration, which is never gated; see
+// the `matrix` test in `lib.rs`).
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Op {
-    /// `deposit`.
+    // `deposit`.
     Deposit,
-    /// `request_withdraw`.
+    // `request_withdraw`.
     RequestWithdraw,
-    /// `claim_withdraw` (pays a ticket that already exists).
+    // `claim_withdraw` (pays a ticket that already exists).
     ClaimWithdraw,
-    /// `emergency_withdraw`.
+    // `emergency_withdraw`.
     EmergencyWithdraw,
-    /// `agent_create_market`, `agent_create_market_and_reveal`, `agent_buy`,
-    /// `agent_buy_v2`: anything that opens or adds exposure.
+    // `agent_create_market`, `agent_create_market_and_reveal`, `agent_buy`,
+    // `agent_buy_v2`: anything that opens or adds exposure.
     AgentOpen,
-    /// `agent_sell`, `agent_sell_v2`, `close_trade`: anything that reduces it.
+    // `agent_sell`, `agent_sell_v2`, `close_trade`: anything that reduces it.
     AgentReduce,
-    /// `redeem`, `claim_pool_remainder`, the batch variants and
-    /// `agent_claim_lp_fees`: bringing collateral home after resolution.
+    // `redeem`, `claim_pool_remainder`, the batch variants and
+    // `agent_claim_lp_fees`: bringing collateral home after resolution.
     AgentSettle,
-    /// `settle_market`, `realize`, `collect_market_fees`: permissionless
-    /// settlement.
+    // `settle_market`, `realize`, `collect_market_fees`: permissionless
+    // settlement.
     PermissionlessSettle,
-    /// `allocate_to_yield`.
+    // `allocate_to_yield`.
     YieldAllocate,
-    /// `recall_from_yield`.
+    // `recall_from_yield`.
     YieldRecall,
-    /// `migrate_market`.
+    // `migrate_market`.
     Migrate,
 }
 
-/// The gate table. One exhaustive `match` on `op` with an exhaustive `match` on
-/// `mode` inside each arm, so a new `Op` or `Mode` does not compile until every
-/// cell is decided.
-///
-/// | Op | Normal | AgentsHalted | Paused | Emergency | Unwinding |
-/// |---|---|---|---|---|---|
-/// | Deposit | yes | no | no | no | yes |
-/// | RequestWithdraw | yes | yes | yes | no | yes |
-/// | ClaimWithdraw | yes | yes | yes | yes | yes |
-/// | EmergencyWithdraw | no | no | no | yes | no |
-/// | AgentOpen | yes | no | no | no | no |
-/// | AgentReduce | yes | yes | no | no | yes |
-/// | AgentSettle | yes | yes | yes | yes | yes |
-/// | PermissionlessSettle | yes | yes | yes | yes | yes |
-/// | YieldAllocate | yes | no | no | no | yes |
-/// | YieldRecall | yes | yes | yes | yes | yes |
-/// | Migrate | yes | no | no | yes | yes |
+// The gate table. One exhaustive `match` on `op` with an exhaustive `match` on
+// `mode` inside each arm, so a new `Op` or `Mode` does not compile until every
+// cell is decided.
+//
+// | Op | Normal | AgentsHalted | Paused | Emergency | Unwinding |
+// |---|---|---|---|---|---|
+// | Deposit | yes | no | no | no | yes |
+// | RequestWithdraw | yes | yes | yes | no | yes |
+// | ClaimWithdraw | yes | yes | yes | yes | yes |
+// | EmergencyWithdraw | no | no | no | yes | no |
+// | AgentOpen | yes | no | no | no | no |
+// | AgentReduce | yes | yes | no | no | yes |
+// | AgentSettle | yes | yes | yes | yes | yes |
+// | PermissionlessSettle | yes | yes | yes | yes | yes |
+// | YieldAllocate | yes | no | no | no | yes |
+// | YieldRecall | yes | yes | yes | yes | yes |
+// | Migrate | yes | no | no | yes | yes |
 pub const fn allowed(mode: Mode, op: Op) -> bool {
     match op {
         Op::Deposit | Op::YieldAllocate => match mode {
@@ -178,8 +178,8 @@ pub const fn allowed(mode: Mode, op: Op) -> bool {
     }
 }
 
-/// Every `Op`, in declaration order (used by the matrix test and `allowed`'s
-/// own exhaustiveness test).
+// Every `Op`, in declaration order (used by the matrix test and `allowed`'s
+// own exhaustiveness test).
 #[cfg(test)]
 pub const ALL_OPS: [Op; 11] = [
     Op::Deposit,
@@ -195,7 +195,7 @@ pub const ALL_OPS: [Op; 11] = [
     Op::Migrate,
 ];
 
-/// Every `Mode`, in priority order of declaration.
+// Every `Mode`, in priority order of declaration.
 #[cfg(test)]
 pub const ALL_MODES: [Mode; 5] = [
     Mode::Normal,
@@ -210,10 +210,10 @@ mod tests {
     use super::*;
     use soroban_sdk::{Env, Symbol};
 
-    /// The table from the issue and ADR 0005, written out cell by cell
-    /// independently of `allowed`'s `match`.
-    ///
-    /// Columns: Normal, AgentsHalted, Paused, Emergency, Unwinding.
+    // The table from the issue and ADR 0005, written out cell by cell
+    // independently of `allowed`'s `match`.
+    //
+    // Columns: Normal, AgentsHalted, Paused, Emergency, Unwinding.
     const TABLE: [(Op, [bool; 5]); 11] = [
         (Op::Deposit, [true, false, false, false, true]),
         (Op::RequestWithdraw, [true, true, true, false, true]),

@@ -24,7 +24,7 @@
 //!   so the emergency key cannot become an instant admin.
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, Address, Bytes, Env, Symbol,
+    contract, contracterror, contractevent, contractimpl, contracttype, Address, Env, Symbol,
     TryFromVal, Val, Vec,
 };
 
@@ -236,8 +236,10 @@ impl Timelock {
     ) {
         #[cfg(feature = "local-short-windows")]
         {
-            let standalone =
-                env.crypto().sha256(&Bytes::from_slice(&env, b"Standalone Network ; February 2017"));
+            let standalone = env.crypto().sha256(&Bytes::from_slice(
+                &env,
+                b"Standalone Network ; February 2017",
+            ));
             if env.ledger().network_id() != standalone.to_bytes() {
                 soroban_sdk::panic_with_error!(&env, Error::InvalidConfig);
             }
@@ -397,15 +399,15 @@ impl Timelock {
         }
 
         let use_key = DataKey::EmergencyUse(target.clone(), fn_name.clone());
-        let mut emergency_use: EmergencyUse = env
-            .storage()
-            .persistent()
-            .get(&use_key)
-            .unwrap_or(EmergencyUse {
-                window_start: now,
-                count: 0,
-                total: 0,
-            });
+        let mut emergency_use: EmergencyUse =
+            env.storage()
+                .persistent()
+                .get(&use_key)
+                .unwrap_or(EmergencyUse {
+                    window_start: now,
+                    count: 0,
+                    total: 0,
+                });
         if now >= emergency_use.window_start + rule.window_secs {
             emergency_use.window_start = now;
             emergency_use.count = 0;
@@ -513,11 +515,7 @@ impl Timelock {
 
     /// Removes a rule immediately. Only the canceller or admin may narrow
     /// emergency permissions this way.
-    pub fn remove_emergency_rule(
-        env: Env,
-        target: Address,
-        fn_name: Symbol,
-    ) -> Result<(), Error> {
+    pub fn remove_emergency_rule(env: Env, target: Address, fn_name: Symbol) -> Result<(), Error> {
         let roles = Self::roles(env.clone())?;
         roles.canceller.require_auth();
         let key = DataKey::EmergencyRule(target, fn_name);
@@ -654,26 +652,24 @@ impl Timelock {
             let matched = match constraint {
                 ArgConstraint::Any => true,
                 ArgConstraint::BoolEq(expected) => {
-                    bool::try_from_val(env, &value).ok().as_ref() == Some(expected)
+                    bool::try_from_val(env, &value).ok().as_ref() == Some(&expected)
                 }
                 ArgConstraint::U64Any => u64::try_from_val(env, &value).is_ok(),
                 ArgConstraint::U32Eq(expected) => {
-                    u32::try_from_val(env, &value).ok().as_ref() == Some(expected)
+                    u32::try_from_val(env, &value).ok().as_ref() == Some(&expected)
                 }
-                ArgConstraint::UnitVariant(expected) => {
-                    Vec::<Val>::try_from_val(env, &value)
-                        .ok()
-                        .and_then(|variant| {
-                            if variant.len() != 1 {
-                                return None;
-                            }
-                            let symbol = Symbol::try_from_val(env, &variant.get_unchecked(0)).ok()?;
-                            Some(symbol == *expected)
-                        })
-                        .unwrap_or(false)
-                }
+                ArgConstraint::UnitVariant(expected) => Vec::<Val>::try_from_val(env, &value)
+                    .ok()
+                    .and_then(|variant| {
+                        if variant.len() != 1 {
+                            return None;
+                        }
+                        let symbol = Symbol::try_from_val(env, &variant.get_unchecked(0)).ok()?;
+                        Some(symbol == expected)
+                    })
+                    .unwrap_or(false),
                 ArgConstraint::AddressEq(expected) => {
-                    Address::try_from_val(env, &value).ok().as_ref() == Some(expected)
+                    Address::try_from_val(env, &value).ok().as_ref() == Some(&expected)
                 }
             };
             if !matched {
@@ -734,10 +730,16 @@ impl Timelock {
             if count >= MAX_EMERGENCY_RULES {
                 return Err(Error::TooManyEmergencyRules);
             }
-            env.storage().instance().set(&DataKey::EmergencyRuleAt(count), &rule);
+            env.storage()
+                .instance()
+                .set(&DataKey::EmergencyRuleAt(count), &rule);
             env.storage().instance().set(&count_key, &(count + 1));
         } else {
-            let count: u32 = env.storage().instance().get(&DataKey::EmergencyRuleCount).unwrap_or(0);
+            let count: u32 = env
+                .storage()
+                .instance()
+                .get(&DataKey::EmergencyRuleCount)
+                .unwrap_or(0);
             for i in 0..count {
                 let at = DataKey::EmergencyRuleAt(i);
                 if let Some(existing) = env.storage().instance().get::<_, EmergencyRule>(&at) {

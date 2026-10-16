@@ -1,5 +1,8 @@
 #![no_std]
 
+mod mode;
+pub use mode::{allowed, Mode, ModeState, Op};
+
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
@@ -17,8 +20,8 @@ mod market_core {
     soroban_sdk::contractimport!(file = "market_core.wasm");
 }
 use market_core::{
-    BatchResult, Category, Client as MarketCoreClient, Error as MarketCoreError, MarketStatus,
-    Outcome,
+    BatchResult, CatStatus, Category, Client as MarketCoreClient, Error as MarketCoreError,
+    MarketStatus, Outcome,
 };
 
 // The resolver's wasm supplies the `register_spec_v2` client and the
@@ -961,12 +964,6 @@ pub enum Error {
     PendingAdminExpired = 62,
     /// `agent_create_market_and_reveal` was given a malformed resolution
     /// envelope or a rule outside the two primary modes (#64).
-    InvalidResolution = 68,
-    HoldingPeriod = 64,
-    EpochNotReady = 65,
-    EpochNotClosed = 66,
-    // `agent_create_market_and_reveal` was given a malformed resolution
-    // envelope or a rule outside the two primary modes (#64).
     InvalidResolution = 63,
     TraceRequired = 64,
     TraceDecisionMismatch = 65,
@@ -981,31 +978,18 @@ pub enum Error {
     TraceTimelockActive = 74,
     StaleMarks = 75,
     MarkBatchTooLarge = 76,
-    // A delayed admin op was executed before `executable_at`.
-    OpNotReady = 77,
-    // A delayed admin op was executed after `expires_at`.
-    OpExpired = 78,
-    // `execute_op` / `cancel_op` found nothing pending for the kind.
-    NoPendingOp = 79,
-    // A sell in `Unwinding` executed below the market's exit floor (#150).
-    BelowExitFloor = 80,
-    // Exit floor outside `1..=10_000` bps.
-    InvalidExitFloor = 81,
-    // `deposit_token` named a token market-core does not allow (#151).
-    CollateralNotAllowed = 82,
-    /// The treasury is in `Mode::Emergency`: only settlement, claiming existing
-    /// withdrawal tickets and `emergency_withdraw` are open (#272).
-    EmergencyMode = 83,
-    /// `resume_agents`: the realized window PnL has not recovered above
-    /// `-max_drawdown` (reset the window or wait for old losses to expire) (#272).
-    NotRecovered = 84,
-    /// The market's resolution spec was never revealed to its resolver, or a
-    /// resolver accepted `register_spec_v2` and stored nothing (#273).
-    SpecNotRevealed = 86,
-    /// The market's spec kind is not in `allowed_specs` (#273).
-    SpecKindNotAllowed = 87,
-    /// The market is `Disputed`: finalization is frozen (#273).
-    MarketDisputed = 88,
+    TicketNotCancellable = 77,
+    CancelTooEarly = 78,
+    CoreRetired = 79,
+    AccountingNotInitialized = 80,
+    CoreNotDrained = 81,
+    CoreIsCurrent = 82,
+    MigrationInProgress = 83,
+    MigrationNotReady = 84,
+    IncompatibleSuccessor = 85,
+    AlreadyMigrated = 86,
+    TooManyCores = 87,
+    CoreNotRetired = 88,
     /// A signer proposal is pending and the policy blocks buys then (#273).
     ProposalOpen = 89,
     /// Past `close_time + RESOLUTION_GRACE_SECS`: the market can already be voided (#273).
@@ -1014,31 +998,34 @@ pub enum Error {
     TooCloseToClose = 91,
     /// A call to the resolver failed (#273).
     ResolverCallFailed = 92,
-    HoldingPeriod = 83,
-    EpochNotReady = 84,
-    EpochNotClosed = 85,
-    MigrationInProgress = 83,
-    MigrationNotReady = 84,
-    IncompatibleSuccessor = 85,
-    AlreadyMigrated = 86,
-    /// The ticket predates #277 (no `TicketMeta`) and cannot be cancelled;
-    /// it still drains and can be transferred.
-    TicketNotCancellable = 77,
-    /// `cancel_withdraw` before `created_at + MIN_CANCEL_DELAY`.
-    CancelTooEarly = 78,
-    // ── #320 core retirement ────────────────────────────────────────────
-    /// The core was retired; it can never be current or legacy again.
-    CoreRetired = 79,
-    /// `retire_core` before `init_core_accounting` has run.
-    AccountingNotInitialized = 80,
-    /// `retire_core` while the core still has index entries or open exposure.
-    CoreNotDrained = 81,
-    /// The current market-core cannot be retired.
-    CoreIsCurrent = 82,
-    /// `KnownCores` is full; retire a drained legacy core first.
-    TooManyCores = 87,
-    /// `sweep_retired` on a core that is not retired.
-    CoreNotRetired = 88,
+    // A delayed admin op was executed before `executable_at`.
+    OpNotReady = 93,
+    // A delayed admin op was executed after `expires_at`.
+    OpExpired = 94,
+    // `execute_op` / `cancel_op` found nothing pending for the kind.
+    NoPendingOp = 95,
+    // A sell in `Unwinding` executed below the market's exit floor (#150).
+    BelowExitFloor = 96,
+    // Exit floor outside `1..=10_000` bps.
+    InvalidExitFloor = 97,
+    // `deposit_token` named a token market-core does not allow (#151).
+    CollateralNotAllowed = 98,
+    /// The treasury is in `Mode::Emergency`: only settlement, claiming existing
+    /// withdrawal tickets and `emergency_withdraw` are open (#272).
+    EmergencyMode = 99,
+    /// `resume_agents`: the realized window PnL has not recovered above
+    /// `-max_drawdown` (reset the window or wait for old losses to expire) (#272).
+    NotRecovered = 100,
+    /// The market's resolution spec was never revealed to its resolver, or a
+    /// resolver accepted `register_spec_v2` and stored nothing (#273).
+    SpecNotRevealed = 101,
+    /// The market's spec kind is not in `allowed_specs` (#273).
+    SpecKindNotAllowed = 102,
+    /// The market is `Disputed`: finalization is frozen (#273).
+    MarketDisputed = 103,
+    HoldingPeriod = 104,
+    EpochNotReady = 105,
+    EpochNotClosed = 106,
 }
 
 #[contractevent]
@@ -1582,8 +1569,10 @@ impl Treasury {
     ) {
         #[cfg(feature = "local-short-windows")]
         {
-            let standalone =
-                env.crypto().sha256(&Bytes::from_slice(&env, b"Standalone Network ; February 2017"));
+            let standalone = env.crypto().sha256(&Bytes::from_slice(
+                &env,
+                b"Standalone Network ; February 2017",
+            ));
             if env.ledger().network_id() != standalone.to_bytes() {
                 panic_with_error!(&env, Error::InvalidConfig);
             }
@@ -2562,7 +2551,11 @@ impl Treasury {
         if Self::shares_of(env.clone(), owner.clone()) < shares {
             return Err(Error::InsufficientShares);
         }
-        let current_epoch: u64 = env.storage().instance().get(&DataKey::CurrentEpoch).unwrap_or(0);
+        let current_epoch: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::CurrentEpoch)
+            .unwrap_or(0);
         let last_mint: u64 = env
             .storage()
             .persistent()
@@ -2634,7 +2627,11 @@ impl Treasury {
     /// next epoch. The NAV is snapshotted once and reused for every request
     /// in the epoch.
     pub fn close_epoch(env: Env) -> Result<u64, Error> {
-        let current: u64 = env.storage().instance().get(&DataKey::CurrentEpoch).unwrap_or(0);
+        let current: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::CurrentEpoch)
+            .unwrap_or(0);
         let mut epoch: Epoch = env
             .storage()
             .instance()
@@ -2653,7 +2650,9 @@ impl Treasury {
         epoch.nav = nav;
         epoch.supply = supply;
         epoch.closed = true;
-        env.storage().instance().set(&DataKey::Epoch(current), &epoch);
+        env.storage()
+            .instance()
+            .set(&DataKey::Epoch(current), &epoch);
 
         let next = current + 1;
         env.storage().instance().set(&DataKey::CurrentEpoch, &next);
@@ -2684,9 +2683,15 @@ impl Treasury {
         if !epoch.closed {
             return Err(Error::EpochNotClosed);
         }
-        env.storage().persistent().remove(&DataKey::PendingDeposit(owner.clone()));
+        env.storage()
+            .persistent()
+            .remove(&DataKey::PendingDeposit(owner.clone()));
         let shares = Self::mint_shares(&env, &owner, pending.amount, epoch.nav)?;
-        let total: i128 = env.storage().instance().get(&DataKey::PendingDepositTotal).unwrap_or(0);
+        let total: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingDepositTotal)
+            .unwrap_or(0);
         env.storage().instance().set(
             &DataKey::PendingDepositTotal,
             &total.saturating_sub(pending.amount).max(0),
@@ -2708,7 +2713,9 @@ impl Treasury {
         if !epoch.closed {
             return Err(Error::EpochNotClosed);
         }
-        env.storage().persistent().remove(&DataKey::PendingRedeem(owner.clone()));
+        env.storage()
+            .persistent()
+            .remove(&DataKey::PendingRedeem(owner.clone()));
         let assets = assets_for_shares(pending.shares, epoch.nav, epoch.supply)
             .ok_or(Error::InvalidAmount)?;
         Self::burn_shares(&env, &owner, pending.shares)?;
@@ -2720,11 +2727,15 @@ impl Treasury {
     }
 
     pub fn pending_deposit(env: Env, owner: Address) -> Option<PendingDeposit> {
-        env.storage().persistent().get(&DataKey::PendingDeposit(owner))
+        env.storage()
+            .persistent()
+            .get(&DataKey::PendingDeposit(owner))
     }
 
     pub fn pending_redeem(env: Env, owner: Address) -> Option<PendingRedeem> {
-        env.storage().persistent().get(&DataKey::PendingRedeem(owner))
+        env.storage()
+            .persistent()
+            .get(&DataKey::PendingRedeem(owner))
     }
 
     /// Pays the ticket at the head of the queue as far as idle collateral
@@ -2804,8 +2815,9 @@ impl Treasury {
         let nav = Self::compute_nav(&env, &global)?;
         let supply = Self::supply(&env);
         let at_nav = shares_for_deposit(remaining, nav, supply).ok_or(Error::InvalidAmount)?;
-        let capped = price_math::mul_div_floor(meta.shares_burned, remaining, meta.assets_at_request)
-            .ok_or(Error::InvalidAmount)?;
+        let capped =
+            price_math::mul_div_floor(meta.shares_burned, remaining, meta.assets_at_request)
+                .ok_or(Error::InvalidAmount)?;
         let shares = Self::credit_shares(&env, &owner, at_nav.min(capped))?;
         // 3. Repair the head if this was it.
         if ticket_id == Self::queue_head(&env) {
@@ -2822,7 +2834,12 @@ impl Treasury {
     }
 
     /// Moves `ticket_id` (and its cancellation right) from `from` to `to`.
-    pub fn transfer_ticket(env: Env, from: Address, to: Address, ticket_id: u64) -> Result<(), Error> {
+    pub fn transfer_ticket(
+        env: Env,
+        from: Address,
+        to: Address,
+        ticket_id: u64,
+    ) -> Result<(), Error> {
         from.require_auth();
         let key = DataKey::Ticket(ticket_id);
         let mut ticket: WithdrawTicket = env
@@ -2835,7 +2852,11 @@ impl Treasury {
         }
         ticket.owner = to.clone();
         Self::put_persistent(&env, &key, &ticket);
-        if env.storage().persistent().has(&DataKey::TicketMeta(ticket_id)) {
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::TicketMeta(ticket_id))
+        {
             Self::bump_persistent(&env, &DataKey::TicketMeta(ticket_id));
         }
         TicketTransferred {
@@ -3241,6 +3262,45 @@ impl Treasury {
         )
     }
 
+    /// Categorical counterpart of `agent_buy`: buys `outcome_index` shares of
+    /// a categorical market using treasury capital. Shares the per-trade and
+    /// per-market caps with the binary path, and needs the same nested
+    /// transfer pre-authorization (see `do_agent_buy`).
+    pub fn agent_buy_cat(
+        env: Env,
+        agent: Address,
+        market_id: u64,
+        outcome_index: u32,
+        collateral_in: i128,
+        min_shares_out: i128,
+    ) -> Result<i128, Error> {
+        if Self::load_trace_policy_config(&env).policy == TracePolicy::Required {
+            return Err(Error::TraceRequired);
+        }
+        Self::assert_not_paused(&env)?;
+        let global = Self::load_global(&env)?;
+        let policy = Self::require_agent(&env, &agent, ROLE_TRADE)?;
+        Self::check_trade_size(&global, &policy, collateral_in)?;
+        Self::ensure_unreserved(&env, &global, collateral_in)?;
+        Self::ensure_liquid(&env, &global, collateral_in)?;
+
+        let treasury_addr = env.current_contract_address();
+        Self::authorize_token_pull(&env, &global, &treasury_addr, collateral_in);
+        let args: Vec<Val> = vec![
+            &env,
+            treasury_addr.into_val(&env),
+            market_id.into_val(&env),
+            outcome_index.into_val(&env),
+            collateral_in.into_val(&env),
+            min_shares_out.into_val(&env),
+        ];
+        let shares = Self::core_trade(&env, &global.market_core, "buy_cat", args)?;
+        Self::reserve_capacity(&env, &global, &agent, &policy, market_id, collateral_in)?;
+        Self::reserve_net(&env, &global, market_id, collateral_in)?;
+        Self::record_cost(&env, &global.market_core, market_id, collateral_in)?;
+        Ok(shares)
+    }
+
     /// `agent_buy` with a per-share limit price (`limit_price_bps`, 0 = none)
     /// and a deadline (unix seconds, network time). market-core's `buy_v2`
     /// enforces both; an expired or out-of-limit trade reverts the whole
@@ -3425,7 +3485,7 @@ impl Treasury {
     pub fn redeem(env: Env, agent: Address, market_id: u64) -> Result<i128, Error> {
         let global = Self::load_global(&env)?;
         Self::require_agent(&env, &agent, ROLE_SETTLE)?;
-        Self::settle_redeem(&env, &global.market_core, market_id)
+        Self::settle_redeem_market(&env, &global.market_core, market_id)
     }
 
     /// Claims the LP pool remainder for a market the treasury created
@@ -3446,7 +3506,7 @@ impl Treasury {
     ) -> Result<i128, Error> {
         Self::require_agent(&env, &agent, ROLE_SETTLE)?;
         Self::require_legacy(&env, &core)?;
-        Self::settle_redeem(&env, &core, market_id)
+        Self::settle_redeem_market(&env, &core, market_id)
     }
 
     /// `claim_pool_remainder` against a legacy market-core.
@@ -4310,7 +4370,7 @@ impl Treasury {
             let packet = MigrationPacket {
                 version: MIGRATION_VERSION,
                 core: core.clone(),
-                market_id: market_id,
+                market_id,
                 yes: position.yes,
                 no: position.no,
                 lp,
@@ -4327,16 +4387,11 @@ impl Treasury {
             Self::clear_net(&env, &core, market_id)?;
             Self::index_remove(&env, &core, market_id)?;
             state.markets_left = state.markets_left.saturating_sub(1);
-            MarketMigratedOut {
-                market_id: market_id,
-                packet,
-            }
-            .publish(&env);
+            MarketMigratedOut { market_id, packet }.publish(&env);
         }
         env.storage().instance().set(&DataKey::Migration, &state);
         Ok(())
     }
-
 
     pub fn migrate_idle(env: Env) -> Result<(), Error> {
         Self::require_admin(&env)?;
@@ -5025,6 +5080,8 @@ impl Treasury {
         let actual: Option<RuleKind> =
             env.invoke_contract(resolver, &Symbol::new(env, "rule_kind"), args);
         let expected = match &spec.rule {
+            ResolutionSpec::CategoricalSigners(_) => RuleKind::Signers,
+            ResolutionSpec::Scalar(_) => RuleKind::Price,
             ResolutionSpec::Price(_) => RuleKind::Price,
             ResolutionSpec::Signers(_) => RuleKind::Signers,
             ResolutionSpec::WeightedKeys(_) => RuleKind::WeightedKeys,
@@ -5124,7 +5181,7 @@ impl Treasury {
 
     /// `redeem` / `legacy_redeem`: the payout lands in idle, so queued
     /// withdrawals are paid in the same transaction (#277).
-    fn settle_redeem(env: &Env, core: &Address, market_id: u64) -> Result<i128, Error> {
+    fn settle_redeem_market(env: &Env, core: &Address, market_id: u64) -> Result<i128, Error> {
         let payout = Self::do_redeem(env, core, market_id)?;
         Self::drain_after_proceeds(env);
         Ok(payout)
@@ -5435,7 +5492,13 @@ impl Treasury {
     ) -> Result<(i128, i128, MarkRecord), Error> {
         let treasury_addr = env.current_contract_address();
         let client = MarketCoreClient::new(env, core);
-        let market = core_call(client.try_get_market(&market_id))?;
+        let market = match core_call(client.try_get_market(&market_id)) {
+            Ok(market) => market,
+            Err(Error::MarketCoreMarketNotFound) => {
+                return Self::cat_holdings_value(env, core, market_id, &treasury_addr);
+            }
+            Err(e) => return Err(e),
+        };
         let position = core_call(client.try_get_position(&market_id, &treasury_addr))?;
         let lp = market.creator == treasury_addr && !market.lp_claimed;
         let (lp_yes, lp_no) = if lp {
@@ -5478,6 +5541,71 @@ impl Treasury {
             pos_no: position.no,
             lp,
             lp_floor: lp_yes.min(lp_no),
+            status_final,
+            contribution: floor,
+            refreshed_ledger: env.ledger().sequence(),
+        };
+        Ok((floor, spot, mark))
+    }
+
+    fn cat_holdings_value(
+        env: &Env,
+        core: &Address,
+        market_id: u64,
+        treasury_addr: &Address,
+    ) -> Result<(i128, i128, MarkRecord), Error> {
+        let client = MarketCoreClient::new(env, core);
+        let market = core_call(client.try_get_cat_market(&market_id))?;
+        let position = core_call(client.try_get_cat_position(&market_id, treasury_addr))?;
+        let prices = core_call(client.try_get_prices_cat(&market_id))?;
+        let n = market.reserves.len();
+        let lp = market.creator == *treasury_addr && !market.lp_claimed;
+        let mut total: i128 = 0;
+        let mut min_balance: i128 = i128::MAX;
+        let mut min_lp: i128 = i128::MAX;
+        let mut spot_total: i128 = 0;
+        for i in 0..n {
+            let held = position.balances.get(i).unwrap_or(0);
+            let reserve = market.reserves.get(i).unwrap_or(0);
+            let lp_balance = if lp { reserve } else { 0 };
+            let balance = held.saturating_add(lp_balance);
+            total = total.saturating_add(balance);
+            min_balance = min_balance.min(balance);
+            min_lp = min_lp.min(reserve);
+            let price = prices.get(i).unwrap_or(0) as i128;
+            spot_total = spot_total.saturating_add(balance.saturating_mul(price));
+        }
+        if n == 0 {
+            min_balance = 0;
+        }
+        if !lp || min_lp == i128::MAX {
+            min_lp = 0;
+        }
+        let status_final = market.status != CatStatus::Open;
+        let (floor, spot) = match market.status {
+            CatStatus::Open => (min_balance, spot_total / BPS),
+            CatStatus::Resolved(winner) => {
+                let held = position.balances.get(winner).unwrap_or(0);
+                let reserve = if lp {
+                    market.reserves.get(winner).unwrap_or(0)
+                } else {
+                    0
+                };
+                let settled = held.saturating_add(reserve);
+                (settled, settled)
+            }
+            CatStatus::Void => {
+                let settled = if n > 0 { total / n as i128 } else { 0 };
+                (settled, settled)
+            }
+        };
+        let mark = MarkRecord {
+            core: core.clone(),
+            market_id,
+            pos_yes: total,
+            pos_no: 0,
+            lp,
+            lp_floor: min_lp,
             status_final,
             contribution: floor,
             refreshed_ledger: env.ledger().sequence(),
@@ -5529,6 +5657,10 @@ impl Treasury {
         match status {
             MarketStatus::Resolved(Outcome::Yes) => yes,
             MarketStatus::Resolved(Outcome::No) => no,
+            MarketStatus::ResolvedScalar(p) => {
+                let p = *p as i128;
+                yes.saturating_mul(p) / BPS + no.saturating_mul(BPS - p) / BPS
+            }
             MarketStatus::Void => yes.saturating_add(no) / 2,
             MarketStatus::Open => 0,
         }
@@ -5872,9 +6004,7 @@ impl Treasury {
             // The window: QUEUE_WINDOW ids, cut short by the queue tail and
             // by the step budget.
             let budget = (max_steps - steps) as u64;
-            let end = head
-                .saturating_add(QUEUE_WINDOW.min(budget))
-                .min(tail);
+            let end = head.saturating_add(QUEUE_WINDOW.min(budget)).min(tail);
             let mut ids: Vec<u64> = Vec::new(env);
             let mut tickets: Vec<WithdrawTicket> = Vec::new(env);
             let mut window_owed: i128 = 0;
@@ -6043,8 +6173,14 @@ impl Treasury {
         env.storage()
             .instance()
             .set(&DataKey::TotalShares, &new_supply);
-        let epoch: u64 = env.storage().instance().get(&DataKey::CurrentEpoch).unwrap_or(0);
-        env.storage().persistent().set(&DataKey::LastMintEpoch(owner.clone()), &epoch);
+        let epoch: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::CurrentEpoch)
+            .unwrap_or(0);
+        env.storage()
+            .persistent()
+            .set(&DataKey::LastMintEpoch(owner.clone()), &epoch);
         Ok(credited)
     }
 
@@ -6624,15 +6760,15 @@ impl Treasury {
             return Ok(());
         };
         let args = vec![env, agent.clone().into_val(env)];
-        let record: Option<AgentRecord> =
-            match env.try_invoke_contract::<Option<AgentRecord>, soroban_sdk::Error>(
+        let record: Option<AgentRecord> = match env
+            .try_invoke_contract::<Option<AgentRecord>, soroban_sdk::Error>(
                 &registry,
                 &Symbol::new(env, "get_agent"),
                 args,
             ) {
-                Ok(Ok(v)) => v,
-                _ => return Err(Error::TraceRegistryCallFailed),
-            };
+            Ok(Ok(v)) => v,
+            _ => return Err(Error::TraceRegistryCallFailed),
+        };
         match record {
             Some(r) if matches!(r.status, AgentStatus::Active) => Ok(()),
             _ => Err(Error::Unauthorized),
@@ -6758,7 +6894,7 @@ mod test {
     use soroban_sdk::{
         testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
         token::StellarAssetClient,
-        BytesN, String,
+        BytesN, String, Vec,
     };
 
     // ---- dual registration of market-core (coverage, issue #75) ---------------
@@ -6931,6 +7067,7 @@ mod test {
         creation_policy: CreationPolicy,
     ) -> Fixture {
         let env = Env::default();
+        env.cost_estimate().budget().reset_unlimited();
         env.mock_all_auths();
         env.ledger().set_timestamp(1_000);
         let admin = Address::generate(&env);
@@ -7561,6 +7698,78 @@ mod test {
             .agent_buy_v2(
                 &agent, &market_id, &outcome, &amount, &min_out, &limit, &deadline,
             );
+        assert!(shares > 0);
+    }
+
+    /// Creates a 3-outcome categorical market seeded by the fixture creator.
+    fn create_cat_market(f: &Fixture, nonce: u8) -> u64 {
+        let creator = f.market_core.get_market(&f.market_id).creator;
+        f.market_core.create_categorical_market(
+            &creator,
+            &BytesN::from_array(&f.env, &[nonce; 32]),
+            &BytesN::from_array(&f.env, &[nonce + 100; 32]),
+            &String::from_str(&f.env, "ipfs://treasury-cat-market"),
+            &Category::Crypto,
+            &MARKET_CLOSE,
+            &(100 * 10_000_000_i128),
+            &Vec::from_array(&f.env, [5_000u32, 3_000, 2_000]),
+        )
+    }
+
+    #[test]
+    fn agent_buy_cat_respects_trade_and_market_caps() {
+        let f = fixture();
+        let cat_market = create_cat_market(&f, 18);
+
+        // Same single-trade cap as the binary path.
+        assert_eq!(
+            f.treasury
+                .try_agent_buy_cat(&f.agent, &cat_market, &0u32, &(21 * 10_000_000_i128), &0,),
+            Err(Ok(Error::TradeCapExceeded))
+        );
+        // Two capped buys fill the per-market cap; a third — even on another
+        // outcome — is rejected.
+        f.treasury
+            .agent_buy_cat(&f.agent, &cat_market, &0u32, &(20 * 10_000_000_i128), &0);
+        f.treasury
+            .agent_buy_cat(&f.agent, &cat_market, &2u32, &(20 * 10_000_000_i128), &0);
+        assert_eq!(
+            f.treasury
+                .try_agent_buy_cat(&f.agent, &cat_market, &1u32, &(20 * 10_000_000_i128), &0,),
+            Err(Ok(Error::MarketCapExceeded))
+        );
+        assert_eq!(
+            f.treasury.try_close_trade(&f.agent, &cat_market),
+            Ok(Ok(40 * 10_000_000_i128))
+        );
+    }
+
+    // The categorical twin of the `agent_buy` pitfall test: `buy_cat`'s
+    // nested token transfer must be pre-authorized too (`mock_auths` for
+    // only the agent, so a regression in `authorize_token_pull` fails here).
+    #[test]
+    fn pitfall_agent_buy_cat_forwards_nested_transfer_auth() {
+        let f = fixture();
+        let cat_market = create_cat_market(&f, 19);
+        let agent = f.treasury.get_config().agent;
+        let outcome_index = 1u32;
+        let amount = 20 * 10_000_000_i128;
+        let min_out = 0_i128;
+
+        f.env.set_auths(&[]);
+        let shares = f
+            .treasury
+            .mock_auths(&[MockAuth {
+                address: &agent,
+                invoke: &MockAuthInvoke {
+                    contract: &f.treasury_id,
+                    fn_name: "agent_buy_cat",
+                    args: (agent.clone(), cat_market, outcome_index, amount, min_out)
+                        .into_val(&f.env),
+                    sub_invokes: &[],
+                },
+            }])
+            .agent_buy_cat(&agent, &cat_market, &outcome_index, &amount, &min_out);
         assert!(shares > 0);
     }
 
@@ -9420,9 +9629,17 @@ mod test {
         }
         // Nothing live may sit before the head.
         for id in head.saturating_sub(QUEUE_WINDOW)..head {
-            assert_eq!(f.treasury.withdraw_ticket(&id), None, "ticket {id} behind head");
+            assert_eq!(
+                f.treasury.withdraw_ticket(&id),
+                None,
+                "ticket {id} behind head"
+            );
         }
-        assert_eq!(sum, f.treasury.queue_reserved(), "Σ remaining != QueueReserved");
+        assert_eq!(
+            sum,
+            f.treasury.queue_reserved(),
+            "Σ remaining != QueueReserved"
+        );
     }
 
     /// Sends collateral to the treasury without calling it, so no drain runs.
@@ -9486,7 +9703,10 @@ mod test {
     }
 
     fn remaining(f: &Fixture, id: u64) -> i128 {
-        f.treasury.withdraw_ticket(&id).map(|t| t.remaining).unwrap_or(0)
+        f.treasury
+            .withdraw_ticket(&id)
+            .map(|t| t.remaining)
+            .unwrap_or(0)
     }
 
     #[test]
@@ -9537,7 +9757,8 @@ mod test {
         let (f, alice, bob) = deployed_vault();
         f.treasury
             .request_withdraw(&alice, &f.treasury.shares_of(&alice));
-        f.treasury.request_withdraw(&bob, &f.treasury.shares_of(&bob));
+        f.treasury
+            .request_withdraw(&bob, &f.treasury.shares_of(&bob));
         let (a, b) = (remaining(&f, 1), remaining(&f, 2));
         let window_owed = a + b;
         // An odd partial payment that does not divide evenly.
@@ -9568,8 +9789,9 @@ mod test {
         let n = QUEUE_WINDOW as u32 + 2;
         let (f, _) = queued_vault(n);
         let window_owed: i128 = (1..=QUEUE_WINDOW).map(|id| remaining(&f, id)).sum();
-        let outside: std::vec::Vec<i128> =
-            (QUEUE_WINDOW + 1..=n as u64).map(|id| remaining(&f, id)).collect();
+        let outside: std::vec::Vec<i128> = (QUEUE_WINDOW + 1..=n as u64)
+            .map(|id| remaining(&f, id))
+            .collect();
 
         // Less than the window owes: only the window is paid, pro rata.
         let giver = sponsor(&f, 10_000 * USDC);
@@ -9577,7 +9799,11 @@ mod test {
         let last = n as u64;
         f.treasury.claim_withdraw(&last);
         for (i, id) in (QUEUE_WINDOW + 1..=n as u64).enumerate() {
-            assert_eq!(remaining(&f, id), outside[i], "ticket {id} paid before the window");
+            assert_eq!(
+                remaining(&f, id),
+                outside[i],
+                "ticket {id} paid before the window"
+            );
         }
         assert!((1..=QUEUE_WINDOW).any(|id| remaining(&f, id) > 0));
         assert_queue_consistent(&f);
@@ -9688,7 +9914,8 @@ mod test {
         f.treasury
             .agent_buy(&f.agent, &f.market_id, &Outcome::No, &(90 * USDC), &0);
         // Bob queues first and takes the idle 10 USDC.
-        f.treasury.request_withdraw(&bob, &f.treasury.shares_of(&bob));
+        f.treasury
+            .request_withdraw(&bob, &f.treasury.shares_of(&bob));
         let rb = f.treasury.queue_reserved();
         // Collateral comes back but less than Bob is owed, so Alice's
         // request is fully queued.
@@ -9709,7 +9936,10 @@ mod test {
 
         let nav_released = f.treasury.nav() + ra;
         let at_nav = shares_for_deposit(ra, nav_released, f.treasury.total_shares()).unwrap();
-        assert!(at_nav > burned, "the loss must make NAV pricing favour Alice");
+        assert!(
+            at_nav > burned,
+            "the loss must make NAV pricing favour Alice"
+        );
         let minted = f.treasury.cancel_withdraw(&alice, &t);
         assert!(has_event(
             &f,
@@ -9720,7 +9950,10 @@ mod test {
                 shares: minted,
             }
         ));
-        assert_eq!(minted, burned, "capped at the shares burned for these assets");
+        assert_eq!(
+            minted, burned,
+            "capped at the shares burned for these assets"
+        );
         assert_eq!(f.treasury.shares_of(&alice), burned);
         assert_eq!(f.treasury.withdraw_ticket(&t), None);
         assert_queue_consistent(&f);
@@ -9729,7 +9962,8 @@ mod test {
     #[test]
     fn cancel_after_gain_mints_at_current_nav() {
         let (f, alice, bob) = deployed_vault();
-        f.treasury.request_withdraw(&bob, &f.treasury.shares_of(&bob));
+        f.treasury
+            .request_withdraw(&bob, &f.treasury.shares_of(&bob));
         let burned = f.treasury.shares_of(&alice);
         let (_, t) = f.treasury.request_withdraw(&alice, &burned);
         // A gain after the request (fees, a donation...) raises NAV, but
@@ -9747,7 +9981,8 @@ mod test {
     #[test]
     fn cancel_reads_nav_after_releasing_reservation() {
         let (f, alice, bob) = deployed_vault();
-        f.treasury.request_withdraw(&bob, &f.treasury.shares_of(&bob));
+        f.treasury
+            .request_withdraw(&bob, &f.treasury.shares_of(&bob));
         let (_, t) = f
             .treasury
             .request_withdraw(&alice, &f.treasury.shares_of(&alice));
@@ -9776,9 +10011,7 @@ mod test {
             .treasury
             .request_withdraw(&alice, &f.treasury.shares_of(&alice));
         let created = f.treasury.withdraw_ticket(&t).unwrap().created_at;
-        f.env
-            .ledger()
-            .set_timestamp(created + MIN_CANCEL_DELAY - 1);
+        f.env.ledger().set_timestamp(created + MIN_CANCEL_DELAY - 1);
         assert_eq!(
             f.treasury.try_cancel_withdraw(&alice, &t),
             Err(Ok(Error::CancelTooEarly))
@@ -9918,7 +10151,10 @@ mod test {
             .treasury
             .request_withdraw(&alice, &f.treasury.shares_of(&alice));
         let early_floor = f.treasury.market_valuation(&early).floor_value;
-        assert!(remaining(&f, ta) <= early_floor, "alice fits the early market");
+        assert!(
+            remaining(&f, ta) <= early_floor,
+            "alice fits the early market"
+        );
         assert_eq!(f.treasury.estimated_unlock(&ta), Some(early_close));
 
         let (_, tb) = f
@@ -10024,8 +10260,7 @@ mod test {
                     let shares = f.treasury.shares_of(who);
                     let part = 1 + (next() as i128 % shares);
                     let nav = f.treasury.nav();
-                    let assets =
-                        assets_for_shares(part, nav, f.treasury.total_shares()).unwrap();
+                    let assets = assets_for_shares(part, nav, f.treasury.total_shares()).unwrap();
                     let (_, id) = f.treasury.request_withdraw(who, &part);
                     if id != 0 {
                         live.push((id, i, part, assets));
@@ -11634,6 +11869,7 @@ mod test {
 
         fn fixture_hostile(kind: TokenKind) -> Fixture {
             let env = Env::default();
+            env.cost_estimate().budget().reset_unlimited();
             env.mock_all_auths();
             env.ledger().set_timestamp(1_000);
             let admin = Address::generate(&env);
@@ -11725,10 +11961,7 @@ mod test {
                 &f.env,
                 &f.token,
                 &[&f.treasury_id],
-                (
-                    f.treasury.daily_usage(),
-                    f.treasury.net_exposure(),
-                ),
+                (f.treasury.daily_usage(), f.treasury.net_exposure()),
             );
             assert!(f
                 .treasury
@@ -11744,10 +11977,7 @@ mod test {
                 &f.env,
                 &f.token,
                 &[&f.treasury_id],
-                (
-                    f.treasury.daily_usage(),
-                    f.treasury.net_exposure(),
-                ),
+                (f.treasury.daily_usage(), f.treasury.net_exposure()),
             );
             assert_eq!(before, after);
         }
@@ -11800,10 +12030,7 @@ mod test {
                 &f.env,
                 &f.token,
                 &[&f.treasury_id],
-                (
-                    f.treasury.daily_usage(),
-                    f.treasury.net_exposure(),
-                ),
+                (f.treasury.daily_usage(), f.treasury.net_exposure()),
             );
             assert!(f
                 .treasury
@@ -11819,10 +12046,7 @@ mod test {
                 &f.env,
                 &f.token,
                 &[&f.treasury_id],
-                (
-                    f.treasury.daily_usage(),
-                    f.treasury.net_exposure(),
-                ),
+                (f.treasury.daily_usage(), f.treasury.net_exposure()),
             );
             assert_eq!(before, after);
         }

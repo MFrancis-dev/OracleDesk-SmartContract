@@ -178,7 +178,6 @@ export class Runtime {
     };
   }
 
-  private async submit<T>(fn: (lease?: import("../stellar/channels.js").ChannelLease) => Promise<T>, intent: string): Promise<T> {
   private async killLocally(reason: KillReason): Promise<void> {
     if (this.o.killSwitch) await this.o.killSwitch.trip(reason);
     else await this.kill(reason);

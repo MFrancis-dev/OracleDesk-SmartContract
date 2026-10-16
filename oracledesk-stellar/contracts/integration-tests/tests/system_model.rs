@@ -425,7 +425,7 @@ impl Harness {
             return false;
         };
         self.w.set_time(time);
-        let action = String::from_str(&self.w.env, "buy");
+        let action = integration_tests::reasoning_registry::TraceAction::Buy;
         let hash = BytesN::from_array(&self.w.env, &[3u8; 32]);
         let cid = String::from_str(&self.w.env, "ipfs://model");
         let args = (
@@ -462,6 +462,7 @@ impl Harness {
                 market_core::MarketStatus::Resolved(CoreOutcome::Yes) => "resolved_yes",
                 market_core::MarketStatus::Resolved(CoreOutcome::No) => "resolved_no",
                 market_core::MarketStatus::Void => "void",
+                market_core::MarketStatus::ResolvedScalar(_) => "resolved_scalar",
             };
             json!({
                 "reserve_yes": m.reserve_yes as i64,

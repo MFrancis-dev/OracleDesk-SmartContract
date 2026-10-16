@@ -2,7 +2,7 @@
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, token,
-    Address, Env, IntoVal, String, Symbol, TryFromVal, Val, Vec,
+    Address, Env, Symbol,
 };
 
 const BUMP_THRESHOLD: u32 = 30 * 17_280;
@@ -107,6 +107,7 @@ pub struct SignerStakeContract;
 
 #[contractimpl]
 impl SignerStakeContract {
+    #[allow(clippy::too_many_arguments)]
     pub fn __constructor(
         env: Env,
         admin: Address,
@@ -145,9 +146,7 @@ impl SignerStakeContract {
         };
 
         env.storage().instance().set(&DataKey::Config, &config);
-        env.storage()
-            .instance()
-            .extend_ttl(BUMP_THRESHOLD, BUMP_TO);
+        env.storage().instance().extend_ttl(BUMP_THRESHOLD, BUMP_TO);
     }
 
     pub fn bond(env: Env, signer: Address, amount: i128) {
@@ -160,7 +159,7 @@ impl SignerStakeContract {
         let config = Self::get_config(&env);
         let token_client = token::Client::new(&env, &config.token);
 
-        token_client.transfer(&signer, &env.current_contract_address(), &amount);
+        token_client.transfer(&signer, env.current_contract_address(), &amount);
 
         let mut bond = Self::get_bond(&env, &signer);
         bond.amount = bond.amount.checked_add(amount).unwrap_or_else(|| {
@@ -170,9 +169,11 @@ impl SignerStakeContract {
         env.storage()
             .persistent()
             .set(&DataKey::Bond(signer.clone()), &bond);
-        env.storage()
-            .persistent()
-            .extend_ttl(&DataKey::Bond(signer.clone()), BUMP_THRESHOLD, BUMP_TO);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Bond(signer.clone()),
+            BUMP_THRESHOLD,
+            BUMP_TO,
+        );
 
         Bonded { signer, amount }.publish(&env);
     }
@@ -186,12 +187,9 @@ impl SignerStakeContract {
 
         let mut bond = Self::get_bond(&env, &signer);
 
-        let available = bond
-            .amount
-            .checked_sub(bond.locked)
-            .unwrap_or_else(|| {
-                panic_with_error!(&env, Error::UnbondingStaked);
-            });
+        let available = bond.amount.checked_sub(bond.locked).unwrap_or_else(|| {
+            panic_with_error!(&env, Error::UnbondingStaked);
+        });
 
         if amount > available {
             panic_with_error!(&env, Error::UnbondingStaked);
@@ -201,30 +199,34 @@ impl SignerStakeContract {
             panic_with_error!(&env, Error::UnbondingStaked);
         });
 
-        bond.unbond_amount = bond
-            .unbond_amount
-            .checked_add(amount)
+        bond.unbond_amount = bond.unbond_amount.checked_add(amount).unwrap_or_else(|| {
+            panic_with_error!(&env, Error::SlashAmountTooLarge);
+        });
+
+        let config = Self::get_config(&env);
+        bond.unbond_at = env
+            .ledger()
+            .timestamp()
+            .checked_add(config.unbond_delay)
             .unwrap_or_else(|| {
                 panic_with_error!(&env, Error::SlashAmountTooLarge);
             });
 
-        let config = Self::get_config(&env);
-        bond.unbond_at = env.ledger().timestamp().checked_add(config.unbond_delay).unwrap_or_else(|| {
-            panic_with_error!(&env, Error::SlashAmountTooLarge);
-        });
-
         env.storage()
             .persistent()
             .set(&DataKey::Bond(signer.clone()), &bond);
-        env.storage()
-            .persistent()
-            .extend_ttl(&DataKey::Bond(signer.clone()), BUMP_THRESHOLD, BUMP_TO);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Bond(signer.clone()),
+            BUMP_THRESHOLD,
+            BUMP_TO,
+        );
 
         UnbondRequested {
-                signer,
-                amount,
-                unbond_at: bond.unbond_at,
-            }.publish(&env);
+            signer,
+            amount,
+            unbond_at: bond.unbond_at,
+        }
+        .publish(&env);
     }
 
     pub fn withdraw(env: Env, signer: Address) {
@@ -247,9 +249,11 @@ impl SignerStakeContract {
         env.storage()
             .persistent()
             .set(&DataKey::Bond(signer.clone()), &bond);
-        env.storage()
-            .persistent()
-            .extend_ttl(&DataKey::Bond(signer.clone()), BUMP_THRESHOLD, BUMP_TO);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Bond(signer.clone()),
+            BUMP_THRESHOLD,
+            BUMP_TO,
+        );
 
         let config = Self::get_config(&env);
         let token_client = token::Client::new(&env, &config.token);
@@ -277,23 +281,28 @@ impl SignerStakeContract {
         env.storage()
             .persistent()
             .set(&DataKey::Bond(signer.clone()), &bond);
-        env.storage()
-            .persistent()
-            .extend_ttl(&DataKey::Bond(signer.clone()), BUMP_THRESHOLD, BUMP_TO);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Bond(signer.clone()),
+            BUMP_THRESHOLD,
+            BUMP_TO,
+        );
 
         env.storage()
             .persistent()
             .set(&DataKey::Lock(signer.clone(), market_id), &true);
-        env.storage()
-            .persistent()
-            .extend_ttl(&DataKey::Lock(signer.clone(), market_id), BUMP_THRESHOLD, BUMP_TO);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Lock(signer.clone(), market_id),
+            BUMP_THRESHOLD,
+            BUMP_TO,
+        );
 
-        let locked_amount = bond.amount.checked_sub(bond.locked).unwrap_or_else(|| 0i128);
+        let locked_amount = bond.amount.checked_sub(bond.locked).unwrap_or(0i128);
         Locked {
-                signer,
-                market_id,
-                amount: locked_amount,
-            }.publish(&env);
+            signer,
+            market_id,
+            amount: locked_amount,
+        }
+        .publish(&env);
     }
 
     pub fn unlock(env: Env, signer: Address, market_id: u64) {
@@ -309,10 +318,11 @@ impl SignerStakeContract {
 
         let bond = Self::get_bond(&env, &signer);
         Unlocked {
-                signer,
-                market_id,
-                amount: bond.amount.checked_sub(bond.locked).unwrap_or_else(|| 0i128),
-            }.publish(&env);
+            signer,
+            market_id,
+            amount: bond.amount.checked_sub(bond.locked).unwrap_or(0i128),
+        }
+        .publish(&env);
     }
 
     pub fn slash(env: Env, signer: Address, bps: u32, reporter: Option<Address>) -> i128 {
@@ -350,9 +360,11 @@ impl SignerStakeContract {
         env.storage()
             .persistent()
             .set(&DataKey::Bond(signer.clone()), &bond);
-        env.storage()
-            .persistent()
-            .extend_ttl(&DataKey::Bond(signer.clone()), BUMP_THRESHOLD, BUMP_TO);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Bond(signer.clone()),
+            BUMP_THRESHOLD,
+            BUMP_TO,
+        );
 
         let token_client = token::Client::new(&env, &config.token);
         token_client.transfer(
@@ -363,11 +375,12 @@ impl SignerStakeContract {
 
         let reason = Symbol::new(&env, "slashed");
         Slashed {
-                signer: signer.clone(),
-                amount: slash_amount,
-                reason,
-                reporter: reporter.clone(),
-            }.publish(&env);
+            signer: signer.clone(),
+            amount: slash_amount,
+            reason,
+            reporter: reporter.clone(),
+        }
+        .publish(&env);
 
         slash_amount
     }
@@ -380,7 +393,7 @@ impl SignerStakeContract {
         let config = Self::get_config(&env);
         let bond = Self::get_bond(&env, &signer);
 
-        let available = bond.amount.checked_sub(bond.unbond_amount).unwrap_or_else(|| 0i128);
+        let available = bond.amount.checked_sub(bond.unbond_amount).unwrap_or(0i128);
         available >= config.min_stake
     }
 
@@ -410,84 +423,70 @@ impl SignerStakeContract {
 mod tests {
     use super::*;
     use soroban_sdk::testutils::{Address as _, Ledger as _};
+    use soroban_sdk::token::StellarAssetClient;
+
+    fn setup(env: &Env) -> (SignerStakeContractClient<'static>, Address, Address) {
+        env.mock_all_auths();
+        let signer = Address::generate(env);
+        let admin = Address::generate(env);
+        let token_id = env
+            .register_stellar_asset_contract_v2(admin.clone())
+            .address();
+        StellarAssetClient::new(env, &token_id).mint(&signer, &5_000i128);
+        let resolver = Address::generate(env);
+        let slash_recipient = Address::generate(env);
+        let contract_id = env.register(
+            SignerStakeContract,
+            SignerStakeContractArgs::__constructor(
+                &admin,
+                &token_id,
+                &resolver,
+                &1_000i128,
+                &100u64,
+                &100u32,
+                &100u32,
+                &100u32,
+                &slash_recipient,
+            ),
+        );
+        (
+            SignerStakeContractClient::new(env, &contract_id),
+            signer,
+            resolver,
+        )
+    }
 
     #[test]
     fn test_bond_and_withdraw_after_delay() {
         let env = Env::default();
-        let signer = Address::generate(&env);
-        let admin = Address::generate(&env);
-        let token = Address::generate(&env);
-        let resolver = Address::generate(&env);
-        let slash_recipient = Address::generate(&env);
+        let (client, signer, _) = setup(&env);
 
-        env.mock_all_auths();
-
-        let contract = SignerStakeContract;
-        contract.__constructor(
-            env.clone(),
-            admin.clone(),
-            token.clone(),
-            resolver,
-            1_000i128,
-            100,
-            100,
-            100,
-            100,
-            slash_recipient,
-        );
-
-        contract.bond(env.clone(), signer.clone(), 2_000i128);
-        let bond = contract.bond_of(env.clone(), signer.clone());
+        client.bond(&signer, &2_000i128);
+        let bond = client.bond_of(&signer);
         assert_eq!(bond.amount, 2_000i128);
 
-        contract.request_unbond(env.clone(), signer.clone(), 1_000i128);
-        let bond = contract.bond_of(env.clone(), signer.clone());
+        client.request_unbond(&signer, &1_000i128);
+        let bond = client.bond_of(&signer);
         assert_eq!(bond.amount, 1_000i128);
         assert_eq!(bond.unbond_amount, 1_000i128);
 
         env.ledger().set_timestamp(100);
-        contract.withdraw(env.clone(), signer.clone());
-        let bond = contract.bond_of(env.clone(), signer);
+        client.withdraw(&signer);
+        let bond = client.bond_of(&signer);
         assert_eq!(bond.unbond_amount, 0);
     }
 
     #[test]
-    fn test_cannot_withdraw_locked_stake() {
+    fn test_cannot_unbond_locked_stake() {
         let env = Env::default();
-        let signer = Address::generate(&env);
-        let admin = Address::generate(&env);
-        let token = Address::generate(&env);
-        let resolver = Address::generate(&env);
-        let slash_recipient = Address::generate(&env);
+        let (client, signer, _) = setup(&env);
 
-        env.mock_all_auths();
+        client.bond(&signer, &2_000i128);
+        client.lock(&signer, &1u64);
 
-        let contract = SignerStakeContract;
-        contract.__constructor(
-            env.clone(),
-            admin,
-            token,
-            resolver.clone(),
-            1_000i128,
-            100,
-            100,
-            100,
-            100,
-            slash_recipient,
-        );
-
-        contract.bond(env.clone(), signer.clone(), 2_000i128);
-        contract.lock(env.clone(), signer.clone(), 1u64);
-
-        let bond = contract.bond_of(env.clone(), signer.clone());
+        let bond = client.bond_of(&signer);
         assert!(bond.locked > 0);
 
-        contract.request_unbond(env.clone(), signer.clone(), 500i128);
-        env.ledger().set_timestamp(100);
-
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            contract.withdraw(env.clone(), signer.clone());
-        }));
-        assert!(result.is_err());
+        assert!(client.try_request_unbond(&signer, &500i128).is_err());
     }
 }
